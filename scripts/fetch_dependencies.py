@@ -6,7 +6,6 @@ from pathlib import Path
 import shutil
 import tarfile
 import urllib.request
-from check_inputs import bundled_first_frame
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -63,7 +62,6 @@ def main():
     parser.add_argument('--transport', choices=('auto', 'direct', 'api'), default='auto',
                         help='auto优先公开Release直链，失败后尝试API；两条路线均校验固定SHA256')
     args = parser.parse_args()
-    bundled_first_frame()
     output = args.output_dir.resolve()
     archives = (args.archive_dir or output / 'archives').resolve()
     output.mkdir(parents=True, exist_ok=True)

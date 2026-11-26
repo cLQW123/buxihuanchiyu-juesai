@@ -18,7 +18,7 @@ def git(path, *args):
 
 
 def export_archive(checkout, destination, expected_commit,
-                   publication_status='public-commit-verified'):
+                   publication_status='public-commit-verified', *, include_competition_frame=True):
     lock = json.loads((checkout / 'source-lock.json').read_text())
     repositories = [(checkout, '')]
     commits = {'main': expected_commit}
@@ -60,6 +60,8 @@ def export_archive(checkout, destination, expected_commit,
                     assert not name.is_absolute() and '..' not in name.parts, member.name
                     assert '.git' not in name.parts and '__pycache__' not in name.parts, member.name
                     if not prefix and name.parts:
+                        if not include_competition_frame and member.name == 'assets/competition-first-frame.png':
+                            continue
                         if name.parts[0] in ('outputs', 'examples'):
                             continue
                         if name.parts[0] == 'evidence' and member.name != lock['source_manifest']:
@@ -71,16 +73,19 @@ def export_archive(checkout, destination, expected_commit,
                         output.addfile(member, io.BytesIO(content))
                     else:
                         output.addfile(member)
+        excluded = ['outputs/', 'examples/', 'evidence/ except the source manifest']
+        if not include_competition_frame:
+            excluded.append('assets/competition-first-frame.png')
         provenance = json.dumps({'scope': 'tracked pinned source only; no build products',
                                  'publication_status': publication_status,
                                  'integration_commit': expected_commit,
-                                 'excluded_main_content': ['outputs/', 'examples/', 'evidence/ except the source manifest'],
+                                 'excluded_main_content': excluded,
                                  'commits': commits, 'files': exported}, indent=2).encode()
         entry = tarfile.TarInfo('SOURCE_PROVENANCE.json')
         entry.size = len(provenance)
         entry.mode = 0o644
         output.addfile(entry, io.BytesIO(provenance))
-    assert 'assets/competition-first-frame.png' in exported
+    assert ('assets/competition-first-frame.png' in exported) == include_competition_frame
     result = {'integration_commit': expected_commit, 'publication_status': publication_status,
               'archive': str(destination.resolve()),
               'bytes': destination.stat().st_size,

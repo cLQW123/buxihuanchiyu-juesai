@@ -7,6 +7,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent.parent
+PUBLIC_FIRST_FRAME = ROOT / 'assets/competition-first-frame.png'
 
 
 def digest(path):
@@ -25,18 +26,21 @@ def bundled_first_frame():
 
 
 def resolve_first_frame(value=None):
-    default = bundled_first_frame()
-    selected = value or os.environ.get('FIRST_FRAME') or default
+    selected = value or os.environ.get('FIRST_FRAME')
+    if not selected:
+        return bundled_first_frame()
     path = Path(selected).expanduser().resolve(strict=True)
     if not path.is_file():
         raise RuntimeError('首帧必须是可读图片文件: ' + str(path))
+    if path == PUBLIC_FIRST_FRAME:
+        return bundled_first_frame()
     return path
 
 
 def first_frame_record(value=None):
     path = resolve_first_frame(value)
     return {'path': str(path), 'sha256': digest(path),
-            'bytes': path.stat().st_size, 'bundled_competition_input': path == bundled_first_frame(),
+            'bytes': path.stat().st_size, 'bundled_competition_input': path == PUBLIC_FIRST_FRAME,
             'requires_report_or_template': False}
 
 

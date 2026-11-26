@@ -1,0 +1,176 @@
+diff --git a/csrc/models/minimax_h3/adaln_ninetoothed.hpp b/csrc/models/minimax_h3/adaln_ninetoothed.hpp
+new file mode 100644
+index 00000000..7450b849
+--- /dev/null
++++ b/csrc/models/minimax_h3/adaln_ninetoothed.hpp
+@@ -0,0 +1,99 @@
++#pragma once
++
++#include <infinicore/context/context.hpp>
++#include <infinicore/tensor.hpp>
++
++#include <array>
++#include <cstdint>
++#include <cstdlib>
++#include <dlfcn.h>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <utility>
++
++namespace infinilm::models::minimax_h3::adaln {
++
++// ABI of the launcher emitted by NineToothed's CUDA-compatible AOT compiler.
++struct TensorArgument {
++    void *data;
++    const uint64_t *shape;
++    const int64_t *strides;
++};
++
++using Launch = int (*)(void *, TensorArgument, TensorArgument, TensorArgument,
++                      TensorArgument, TensorArgument);
++
++inline bool enabled(const infinicore::Tensor &input, const infinicore::Tensor &indices) {
++    const char *mode = std::getenv("SGCUP_H3_OPTIMIZATIONS");
++    return mode && std::string_view(mode) == "1"
++        && input->device().getType() == infinicore::Device::Type::HYGON
++        && input->dtype() == infinicore::DataType::BF16
++        && indices->dtype() == infinicore::DataType::I64;
++}
++
++template <size_t Rank>
++class Argument {
++public:
++    explicit Argument(infinicore::Tensor tensor) : tensor_(std::move(tensor)) {
++        for (size_t dim = 0; dim < Rank; ++dim) {
++            shape_[dim] = tensor_->size(dim);
++            strides_[dim] = tensor_->stride(dim);
++        }
++    }
++
++    TensorArgument get() { return {tensor_->data(), shape_.data(), strides_.data()}; }
++
++private:
++    infinicore::Tensor tensor_;
++    std::array<uint64_t, Rank> shape_;
++    std::array<int64_t, Rank> strides_;
++};
++
++inline Launch load(const std::string &name) {
++    const char *directory = std::getenv("SGCUP_H3_ADALN_KERNEL_DIR");
++    if (!directory) {
++        throw std::runtime_error("SGCUP_H3_ADALN_KERNEL_DIR is required for fused H3 AdaLN");
++    }
++    const auto path = std::string(directory) + "/" + name + ".so";
++    // The runtime keeps this library loaded while kernels can be in flight.
++    void *library = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
++    if (!library) {
++        throw std::runtime_error(dlerror());
++    }
++    auto launch = reinterpret_cast<Launch>(dlsym(library, ("launch_" + name).c_str()));
++    if (!launch) {
++        throw std::runtime_error(dlerror());
++    }
++    return launch;
++}
++
++inline infinicore::Tensor run(const infinicore::Tensor &input, const infinicore::Tensor &indices,
++                             const infinicore::Tensor &first, const infinicore::Tensor &second,
++                             bool residual) {
++    auto output = infinicore::Tensor::empty(input->shape(), input->dtype(), input->device());
++    if (output->numel() == 0) {
++        return output;
++    }
++    infinicore::context::setDevice(input->device());
++    auto stream = infinicore::context::getStream();
++    Argument<2> out(output->squeeze(0));
++    Argument<2> x(input->squeeze(0));
++    Argument<1> rows(indices);
++    Argument<2> a(residual ? first->squeeze(0) : first);
++    Argument<2> b(second);
++    int status;
++    if (residual) {
++        static const auto launch = load("minimax_h3_gated_residual_bf16");
++        status = launch(stream, out.get(), x.get(), a.get(), rows.get(), b.get());
++    } else {
++        static const auto launch = load("minimax_h3_adaln_bf16");
++        status = launch(stream, out.get(), x.get(), rows.get(), a.get(), b.get());
++    }
++    if (status != 0) {
++        throw std::runtime_error("NineToothed H3 AdaLN launch failed: " + std::to_string(status));
++    }
++    return output;
++}
++
++} // namespace infinilm::models::minimax_h3::adaln
+diff --git a/csrc/models/minimax_h3/minimax_h3_transformer.cpp b/csrc/models/minimax_h3/minimax_h3_transformer.cpp
+index 9850a1cb..eb1db833 100644
+--- a/csrc/models/minimax_h3/minimax_h3_transformer.cpp
++++ b/csrc/models/minimax_h3/minimax_h3_transformer.cpp
+@@ -1,4 +1,5 @@
+ #include "minimax_h3_transformer.hpp"
++#include "adaln_ninetoothed.hpp"
+ 
+ #include "../../global_state/global_state.hpp"
+ #include "../models_registry.hpp"
+@@ -354,25 +355,32 @@ infinicore::Tensor MiniMaxH3TransformerBlock::forward(
+     const std::optional<infinicore::Tensor> &rotary_cos_sin_cache) const {
+     auto modulation = adaln_proj_->forward(temb)->view(
+         {temb->size(0) * H3_MODALITY_COUNT, 6 * hidden_size_});
+-    auto token_modulation = gather_rows(modulation, adaln_indices)->unsqueeze(0);
+-    auto shift_msa = token_modulation->narrow({{2, 0, hidden_size_}});
+-    auto scale_msa = token_modulation->narrow({{2, hidden_size_, hidden_size_}});
+-    auto gate_msa = token_modulation->narrow({{2, 2 * hidden_size_, hidden_size_}});
+-    auto shift_mlp = token_modulation->narrow({{2, 3 * hidden_size_, hidden_size_}});
+-    auto scale_mlp = token_modulation->narrow({{2, 4 * hidden_size_, hidden_size_}});
+-    auto gate_mlp = token_modulation->narrow({{2, 5 * hidden_size_, hidden_size_}});
+-
+-    auto normalized = norm1_->forward(hidden_states);
+-    normalized = apply_adaln(normalized, scale_msa, shift_msa);
++    const bool fused = adaln::enabled(hidden_states, adaln_indices);
++    auto table = fused ? modulation : gather_rows(modulation, adaln_indices);
++    auto modulate = [&](const infinicore::Tensor &normalized, size_t start) {
++        auto shift = table->narrow({{1, start * hidden_size_, hidden_size_}});
++        auto scale = table->narrow({{1, (start + 1) * hidden_size_, hidden_size_}});
++        if (fused) {
++            return adaln::run(normalized, adaln_indices, shift, scale, false);
++        }
++        return apply_adaln(normalized, scale->unsqueeze(0), shift->unsqueeze(0));
++    };
++    auto gated_residual = [&](const infinicore::Tensor &residual,
++                              const infinicore::Tensor &update, size_t column) {
++        auto gate = table->narrow({{1, column * hidden_size_, hidden_size_}});
++        if (fused) {
++            return adaln::run(residual, adaln_indices, update, gate, true);
++        }
++        return infinicore::op::add(residual, infinicore::op::mul(gate->unsqueeze(0), update));
++    };
++
++    auto normalized = modulate(norm1_->forward(hidden_states), 0);
+     auto attention_output = attn_->forward(normalized, rope, position_ids, rotary_cos_sin_cache);
+-    auto output = infinicore::op::add(
+-        hidden_states, infinicore::op::mul(gate_msa, attention_output));
++    auto output = gated_residual(hidden_states, attention_output, 2);
+ 
+-    normalized = norm2_->forward(output);
+-    normalized = apply_adaln(normalized, scale_mlp, shift_mlp);
++    normalized = modulate(norm2_->forward(output), 3);
+     auto mlp_output = ff_->forward(normalized);
+-    output = infinicore::op::add(output, infinicore::op::mul(gate_mlp, mlp_output));
+-    return output;
++    return gated_residual(output, mlp_output, 5);
+ }
+ 
+ MiniMaxH3TimeEmbedder::MiniMaxH3TimeEmbedder(size_t input_dim,
+@@ -428,6 +436,11 @@ MiniMaxH3OutputNorm::forward(const infinicore::Tensor &hidden_states,
+                              const infinicore::Tensor &timestep_indices) const {
+     auto activated = cast_to(infinicore::op::silu(temb), dtype_);
+     auto modulation = linear_forward(linear_, activated);
++    if (adaln::enabled(hidden_states, timestep_indices)) {
++        auto shift = modulation->narrow({{1, 0, hidden_size_}});
++        auto scale = modulation->narrow({{1, hidden_size_, hidden_size_}});
++        return adaln::run(norm_->forward(hidden_states), timestep_indices, shift, scale, false);
++    }
+     auto token_modulation = gather_rows(modulation, timestep_indices)->unsqueeze(0);
+     auto shift = token_modulation->narrow({{2, 0, hidden_size_}});
+     auto scale = token_modulation->narrow({{2, hidden_size_, hidden_size_}});

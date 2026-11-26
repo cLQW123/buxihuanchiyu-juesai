@@ -17,9 +17,14 @@ def collect_runtime_policy(root, prefix):
                 ('INFINILM_HYGON_NINETOOTHED_FLASH', 'SGCUP_TP_FP32')}
     if switches != {'INFINILM_HYGON_NINETOOTHED_FLASH': '1', 'SGCUP_TP_FP32': '0'}:
         raise RuntimeError('Source scripts/env.sh to select the submitted numerical paths: ' + repr(switches))
+    optimization_mode = os.environ.get('SGCUP_H3_OPTIMIZATIONS')
+    if optimization_mode not in ('0', '1'):
+        raise RuntimeError('SGCUP_H3_OPTIMIZATIONS must be 1 (finals) or 0 (preliminary comparison)')
+    switches['SGCUP_H3_OPTIMIZATIONS'] = optimization_mode
     if os.environ.get('SGCUP_TP_MATMUL_KERNEL_DIR'):
         raise RuntimeError('The disabled optional FP32 path must not retain an external kernel directory')
     for name, relative in (('SGCUP_H3_ROPE_KERNEL_DIR', 'build/h3-rope'),
+                           ('SGCUP_H3_ADALN_KERNEL_DIR', 'build/h3-adaln'),
                            ('SGCUP_QWEN_RMS_KERNEL_DIR', 'build/qwen-rms')):
         if Path(os.environ.get(name, '/missing-sgcup-kernel-directory')).resolve() != (root / relative).resolve():
             raise RuntimeError(name + ' must select this source build')
@@ -31,9 +36,14 @@ def collect_runtime_policy(root, prefix):
               ('build/python/_infinilm.so',
                'Projects/InfiniCore/python/infinicore/lib/_infinicore.so',
                'build/h3-rope/minimax_h3_rope_cache_16_10000_F64_BF16_v65.so',
+               'build/h3-adaln/minimax_h3_adaln_bf16.so',
+               'build/h3-adaln/minimax_h3_gated_residual_bf16.so',
                'build/qwen-rms/sgcup_qwen_rms_v140_128.so',
                'build/qwen-rms/sgcup_qwen_rms_v140_5120.so')]
     generated = root / 'Projects/InfiniCore/build/ninetoothed'
+    tuned_attention = generated / 'flash_attention_0_128_0_0_2_INFINI_DTYPE_BF16_64_32.so'
+    if not tuned_attention.is_file():
+        raise RuntimeError('Missing the generated 64 × 32 H3 attention kernel')
     for operation in ('kv_caching', 'flash_attention', 'swiglu'):
         kernels = sorted(generated.glob(operation + '_*.so'))
         if not kernels:

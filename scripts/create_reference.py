@@ -26,6 +26,12 @@ def main():
     parser.add_argument('--model-path', type=Path, required=True)
     parser.add_argument('--first-frame', type=Path, help='默认使用仓库随附的统一首帧')
     parser.add_argument('--output-dir', type=Path, required=True)
+    parser.add_argument('--text', default='A dog falls asleep')
+    parser.add_argument('--seed', type=int, default=42)
+    parser.add_argument('--num-frames', type=int, default=124)
+    parser.add_argument('--steps', type=int, default=50)
+    parser.add_argument('--height', type=int)
+    parser.add_argument('--width', type=int)
     args = parser.parse_args()
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -49,10 +55,15 @@ def main():
     first_frame = resolve_first_frame(args.first_frame)
     video = output / 'reference.mp4'
     command = [sys.executable, str(entry), 'fl2va', '--model-path', str(model),
-               '--first-frame', str(first_frame), '--text', 'A dog falls asleep',
+               '--first-frame', str(first_frame), '--text=' + args.text,
                '--gpus', '0,1,2,3,4,5,6,7', '--legacy',
                '--legacy-text-gpus', '0,1,2,3', '--legacy-transformer-gpus', '4,5,6,7',
-               '--num-frames', '124', '--steps', '50', '--seed', '42', '--output', str(video)]
+               '--num-frames', str(args.num_frames), '--steps', str(args.steps),
+               '--seed', str(args.seed), '--output', str(video)]
+    for dimension in ('height', 'width'):
+        value = getattr(args, dimension)
+        if value is not None:
+            command.append(f'--{dimension}={value}')
     record = {
         'kind': 'official-unmodified-execution',
         'description': 'Original official InfiniLM --legacy entry with unmodified pinned upstream Diffusers; no numerical execution adapters.',

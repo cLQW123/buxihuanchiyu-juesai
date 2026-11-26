@@ -1,0 +1,18 @@
+[
+  {
+    "id": "public-dog",
+    "text": "A dog falls asleep",
+    "seed": 42,
+    "num_frames": 124,
+    "steps": 50
+  },
+  {
+    "id": "public-dog-square",
+    "text": "The dog lifts its head and looks toward the camera.",
+    "seed": 43,
+    "num_frames": 124,
+    "steps": 50,
+    "height": 768,
+    "width": 768
+  }
+]

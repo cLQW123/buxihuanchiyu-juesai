@@ -3,15 +3,17 @@
   "projects": {
     "InfiniCore": {
       "url": "https://github.com/cLQW123/buxihuanchiyu",
-      "branch": "sgcup-infinicore-20261114",
-      "commit": "4a89f7f0c20b24e3edf44fc249156341fcf0a1b3",
-      "base_commit": "f32e2fbb2a9b2ca912b5711f4f3836c403196a74"
+      "branch": "finals-infinicore",
+      "commit": "89fe89b9e0a7ba4b06c41d9ab31a75b9144efe36",
+      "base_commit": "f32e2fbb2a9b2ca912b5711f4f3836c403196a74",
+      "preliminary_commit": "4a89f7f0c20b24e3edf44fc249156341fcf0a1b3"
     },
     "InfiniLM": {
       "url": "https://github.com/cLQW123/buxihuanchiyu",
-      "branch": "sgcup-infinilm-20261114",
-      "commit": "71a34004bf93ed11a6fc3ec060b6543021dbe7aa",
-      "base_commit": "65deb91f840ebaef752d028fad2f3217ce0950f4"
+      "branch": "finals-infinilm",
+      "commit": "92965f40ea69821a4b63df42d4e2cd596d23ce96",
+      "base_commit": "65deb91f840ebaef752d028fad2f3217ce0950f4",
+      "preliminary_commit": "71a34004bf93ed11a6fc3ec060b6543021dbe7aa"
     },
     "ninetoothed": {
       "url": "https://github.com/cLQW123/buxihuanchiyu",
@@ -26,8 +28,8 @@
       "base_commit": "82cba6cf2200919b5d12c86adbea60cbfb516040"
     }
   },
-  "source_manifest": "evidence/source-manifest-20261113-offline.json",
-  "source_manifest_sha256": "1004bac6de5b6e5736cfdda9731d7b2650cf22eebba7e5f7c7bcb4c36d937a3a",
-  "source_manifest_file_count": 6215,
+  "source_manifest": "evidence/source-manifest-finals.json",
+  "source_manifest_sha256": "469a9d6d1d712a21df2f9fb211fbd612116d0c08ae7d29be39d89be1ea052481",
+  "source_manifest_file_count": 6226,
   "source_manifest_scope": "tracked implementation, dependency locks and documentation; source-lock and evidence excluded to avoid recursive hashes"
 }

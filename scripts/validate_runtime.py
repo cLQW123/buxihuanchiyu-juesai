@@ -89,6 +89,25 @@ with torch.inference_mode():
         core.nn.functional.swiglu(storage(up), storage(gate), out=storage(output))
         check('swiglu', output, expected, device)
 
+    # Compare both generated AOT variants through the native dispatcher with
+    # a tail tile and the packed H3 head layout.
+    device = 0
+    torch.cuda.set_device(device)
+    core.set_device(core.device('cuda', device))
+    q, k, v = (torch.randn((1, 4097, 7, 128), device='cuda', dtype=torch.bfloat16)
+               for _ in range(3))
+    narrow, wide = torch.empty_like(q), torch.empty_like(q)
+    torch.cuda.synchronize(device)
+    optimization_mode = os.environ['SGCUP_H3_OPTIMIZATIONS']
+    try:
+        for mode, output in (('0', narrow), ('1', wide)):
+            os.environ['SGCUP_H3_OPTIMIZATIONS'] = mode
+            core.mha(storage(q), storage(k), storage(v), scale=128 ** -.5,
+                     is_causal=False, out=storage(output))
+        check('h3-attention-query-tile64', wide, narrow, device, exact=True)
+    finally:
+        os.environ['SGCUP_H3_OPTIMIZATIONS'] = optimization_mode
+
 manifest = {'scope': 'rebuilt native dispatch on all eight devices',
             'modules': {name: {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
                         for name, path in modules.items()},

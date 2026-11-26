@@ -88,4 +88,10 @@ output.mkdir(exist_ok=True)
 nt.make(*rope(rope_freq_dim=16,rope_theta=10000.0,position_dtype=nt.float64,dtype=nt.bfloat16),
         caller='cuda',kernel_name='minimax_h3_rope_cache_16_10000_F64_BF16_v65',
         output_dir=output,num_warps=4,num_stages=1)
+from infiniop.ops.minimax_h3_adaln.ninetoothed.adaln import premake as adaln
+output = build / 'h3-adaln'
+output.mkdir(exist_ok=True)
+for residual, name in ((False, 'minimax_h3_adaln_bf16'), (True, 'minimax_h3_gated_residual_bf16')):
+    nt.make(*adaln(residual), caller='cuda', kernel_name=name, output_dir=output,
+            num_warps=4, num_stages=1)
 print('SGCUP_NATIVE_SOURCES_REBUILT',flush=True)

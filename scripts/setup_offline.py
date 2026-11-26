@@ -14,7 +14,6 @@ import sysconfig
 from pip._vendor.packaging.markers import default_environment
 from pip._vendor.packaging.requirements import Requirement
 from pip._vendor.packaging.utils import canonicalize_name
-from check_inputs import bundled_first_frame
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,7 +65,6 @@ def main():
     args = parser.parse_args()
     if sys.version_info[:2] != (3, 11) or sys.platform != 'linux':
         raise RuntimeError('Run setup with competition Linux CPython 3.11')
-    bundled_first_frame()
     for name, value in vars(args).items():
         setattr(args, name, value.resolve(strict=True))
     lock = json.loads((ROOT / 'dependencies/offline-lock.json').read_text())
@@ -146,6 +144,7 @@ def main():
         'export CXX=' + quote(str(args.gcc_root / 'bin/g++')),
         'export SGCUP_VENDOR_TORCH_LIB=' + quote(str(args.vendor_torch_site / 'torch/lib')),
         'export LD_LIBRARY_PATH="$DTK_ROOT/lib:$DTK_ROOT/hip/lib:$HYGON_CUDA_HOME/lib64:$SGCUP_VENDOR_TORCH_LIB:$LD_LIBRARY_PATH"',
+        'export LD_LIBRARY_PATH="$DTK_ROOT/.hyhal/rocm_smi/lib:/opt/hyhal/lib:$LD_LIBRARY_PATH"',
         'for sgcup_lib in lib64 isl/lib gmp/lib mpfr/lib mpc/lib; do',
         '  export LD_LIBRARY_PATH=' + quote(str(args.gcc_root)) + '/"$sgcup_lib:$LD_LIBRARY_PATH"',
         'done',

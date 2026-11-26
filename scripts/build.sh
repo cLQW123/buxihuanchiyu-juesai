@@ -39,6 +39,7 @@ done
 python "$sgcup_root/scripts/build_native.py"
 python "$sgcup_root/scripts/build_python_core.py"
 python "$sgcup_root/scripts/validate_aot.py"
+python "$sgcup_root/scripts/validate_adaln.py"
 source "$sgcup_root/scripts/env.sh"
 python "$sgcup_root/scripts/validate_runtime.py"
 python "$sgcup_root/scripts/validate_boundaries.py"

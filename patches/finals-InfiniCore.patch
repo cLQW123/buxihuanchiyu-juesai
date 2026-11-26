@@ -1,0 +1,118 @@
+diff --git a/src/infiniop/ninetoothed/build.py b/src/infiniop/ninetoothed/build.py
+index 7c4863e7..afa93a38 100644
+--- a/src/infiniop/ninetoothed/build.py
++++ b/src/infiniop/ninetoothed/build.py
+@@ -15,7 +15,7 @@ BUILD_DIRECTORY_PATH = (
+ )
+ 
+ 
+-def build(premake, constexpr_param_grid, caller, op_name, output_dir):
++def build(premake, constexpr_param_grid, caller, op_name, output_dir, *, extra_variants=()):
+     headers = []
+     all_param_names = []
+     combinations = []
+@@ -26,9 +26,7 @@ def build(premake, constexpr_param_grid, caller, op_name, output_dir):
+     with concurrent.futures.ProcessPoolExecutor(max_workers=max_workers) as executor:
+         futures = []
+ 
+-        for combination in tuple(
+-            _generate_param_value_combinations(constexpr_param_grid)
+-        ):
++        for combination in (*_generate_param_value_combinations(constexpr_param_grid), *extra_variants):
+             future = executor.submit(
+                 _make, premake, combination, caller, op_name, output_dir
+             )
+diff --git a/src/infiniop/ops/flash_attention/ninetoothed/build.py b/src/infiniop/ops/flash_attention/ninetoothed/build.py
+index ea3075c3..c25099be 100644
+--- a/src/infiniop/ops/flash_attention/ninetoothed/build.py
++++ b/src/infiniop/ops/flash_attention/ninetoothed/build.py
+@@ -22,7 +22,10 @@ def build():
+                  with_attn_mask=(0,), causal_variant=(2,),
+                  dtype=(ninetoothed.bfloat16,), block_size_m=(32,), block_size_n=(32,)),
+             caller="cuda", op_name="flash_attention",
+-            output_dir=infiniop.ninetoothed.build.BUILD_DIRECTORY_PATH)
++            output_dir=infiniop.ninetoothed.build.BUILD_DIRECTORY_PATH,
++            extra_variants=(dict(with_kv_cache=0, emb_dim=128, is_causal=0,
++                                 with_attn_mask=0, causal_variant=2,
++                                 dtype=ninetoothed.bfloat16, block_size_m=64, block_size_n=32),))
+ 
+     with_kv_cache_values = (0,)
+     emb_dim_values = (16, 32, 64, 128, 256)
+diff --git a/src/infiniop/ops/flash_attention/ninetoothed/descriptor.h b/src/infiniop/ops/flash_attention/ninetoothed/descriptor.h
+index 313c32b3..1aeed2ed 100644
+--- a/src/infiniop/ops/flash_attention/ninetoothed/descriptor.h
++++ b/src/infiniop/ops/flash_attention/ninetoothed/descriptor.h
+@@ -8,6 +8,9 @@
+ #include "../../../../../build/ninetoothed/flash_attention.h"
+ #include "../../../ninetoothed/utils.h"
+ 
++#include <cstdlib>
++#include <string_view>
++
+ namespace op::flash_attention::ninetoothed {
+ 
+ class Descriptor final : public InfiniopDescriptor {
+@@ -70,7 +73,11 @@ public:
+         const auto causal_variant_{2};
+         const auto dtype_{_dtype};
+ 
+-        constexpr auto block_size_m_{32};
++        const char *mode = std::getenv("SGCUP_H3_OPTIMIZATIONS");
++        const bool use_wide_query_tile = mode && std::string_view(mode) == "1"
++            && !_is_causal && emb_dim_ == 128 && _dtype == INFINI_DTYPE_BF16
++            && _query_shape[2] >= 4096 && _query_shape[2] == _key_shape[2];
++        const auto block_size_m_{use_wide_query_tile ? 64 : 32};
+         constexpr auto block_size_n_{32};
+ 
+         if (launch_flash_attention(stream,
+diff --git a/src/infiniop/ops/minimax_h3_adaln/ninetoothed/adaln.py b/src/infiniop/ops/minimax_h3_adaln/ninetoothed/adaln.py
+new file mode 100644
+index 00000000..10e0b4d5
+--- /dev/null
++++ b/src/infiniop/ops/minimax_h3_adaln/ninetoothed/adaln.py
+@@ -0,0 +1,45 @@
++"""Apply the compact H3 modulation table without expanding it per token."""
++import ninetoothed as nt
++import ninetoothed.language as ntl
++
++
++def arrange_adaln(output, x, indices, shift, scale):
++    block = (1, 256)
++    return output.tile(block), x.tile(block), indices, shift, scale
++
++
++def apply_adaln(output, x, indices, shift, scale):
++    token = output.offsets(0)[:, None]
++    feature = output.offsets(1)[None, :]
++    row = indices[token]
++    shift_value = shift[row, feature]
++    scale_value = scale[row, feature]
++    factor = (1.0 + ntl.cast(scale_value, ntl.float32)).to(x.dtype)
++    scaled = (ntl.cast(x, ntl.float32) * ntl.cast(factor, ntl.float32)).to(x.dtype)
++    output = ntl.cast(scaled, ntl.float32) + ntl.cast(shift_value, ntl.float32)
++
++
++def arrange_residual(output, residual, update, indices, gate):
++    block = (1, 256)
++    return output.tile(block), residual.tile(block), update.tile(block), indices, gate
++
++
++def apply_residual(output, residual, update, indices, gate):
++    token = output.offsets(0)[:, None]
++    feature = output.offsets(1)[None, :]
++    row = indices[token]
++    gate_value = gate[row, feature]
++    gated = (ntl.cast(update, ntl.float32) * ntl.cast(gate_value, ntl.float32)).to(update.dtype)
++    output = ntl.cast(residual, ntl.float32) + ntl.cast(gated, ntl.float32)
++
++
++def premake(residual=False):
++    output = nt.Tensor(2, dtype=nt.bfloat16)
++    x = nt.Tensor(2, dtype=nt.bfloat16, other=0)
++    indices = nt.Tensor(1, dtype=nt.int64, other=0)
++    table = nt.Tensor(2, dtype=nt.bfloat16, other=0)
++    if residual:
++        update = nt.Tensor(2, dtype=nt.bfloat16, other=0)
++        return arrange_residual, apply_residual, (output, x, update, indices, table)
++    scale = nt.Tensor(2, dtype=nt.bfloat16, other=0)
++    return arrange_adaln, apply_adaln, (output, x, indices, table, scale)

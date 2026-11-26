@@ -1,5 +1,7 @@
 # MiniMax H3 FL2VA 八卡适配
 
+决赛版本在 H3 去噪路径加入了九齿 AdaLN 与门控残差融合，以及面向长序列的 64 × 32 注意力分块。构建、提交入口和多用例对照见[决赛复现](reproduce/决赛复现.md)。下文为初赛发布版本及其验证记录。
+
 源码重建、330项数值与运行时检查、原版官方参考生成、seed42/43两例连续完整生成、官方SSIM比较及严格音视频规格检查全部通过，所有阶段退出0。最终SSIM为**92.993%**，两例均为768×928、124帧、24 FPS、H.264/yuv420p及32 kHz双声道AAC。
 
 本轮从GitHub取得公开源码及仓库自带首帧，并从本仓库Release重新下载及校验三个依赖资产。未提供DOCX、手工图片、旧参考视频或旧构建产物；在新目录离线创建环境、重建全部源码并完整生成。逐项证据见[evidence/BUNDLED_INPUT_REPRODUCTION_20261114.json](evidence/BUNDLED_INPUT_REPRODUCTION_20261114.json)，完整日志和输出见Release资产`sgcup-bundled-input-validation-20261114.tar.gz`。

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 sgcup_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 export SGCUP_ROOT="$sgcup_root"
-export FIRST_FRAME="${FIRST_FRAME:-$sgcup_root/assets/competition-first-frame.png}"
+if test -z "${FIRST_FRAME:-}" && test -f "$sgcup_root/assets/competition-first-frame.png"; then
+    export FIRST_FRAME="$sgcup_root/assets/competition-first-frame.png"
+fi
 export INFINI_ROOT="${SGCUP_PREFIX:-$sgcup_root/build/install}"
 export SGCUP_COMPILER_PYTHONPATH="${SGCUP_COMPILER_PYTHONPATH:-$sgcup_root/build/competition-python}"
 # Retain the competition dependency paths while dropping prior model/source
@@ -36,6 +38,8 @@ export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1
 export TRITON_CACHE_DIR="${SGCUP_CACHE_DIR:-$sgcup_root/build/cache/triton}"
 export NINETOOTHED_CACHE_DIR="${NINETOOTHED_CACHE_DIR:-$sgcup_root/build/cache/ninetoothed}"
 export SGCUP_H3_ROPE_KERNEL_DIR="$sgcup_root/build/h3-rope"
+export SGCUP_H3_ADALN_KERNEL_DIR="$sgcup_root/build/h3-adaln"
+export SGCUP_H3_OPTIMIZATIONS="${SGCUP_H3_OPTIMIZATIONS:-1}"
 export SGCUP_QWEN_RMS_KERNEL_DIR="$sgcup_root/build/qwen-rms"
 mkdir -p "$TRITON_CACHE_DIR" "$NINETOOTHED_CACHE_DIR"
 unset sgcup_path sgcup_inherited_paths sgcup_dependency_paths
