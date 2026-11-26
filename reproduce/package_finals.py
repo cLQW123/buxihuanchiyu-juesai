@@ -39,12 +39,18 @@ def main():
             for member in tracked:
                 content = tracked.extractfile(member) if member.isfile() else None
                 member.name = f'{prefix}/{member.name}'
+                # An inherited PAX path would override the new name on extraction.
+                member.pax_headers.pop('path', None)
+                if member.islnk():
+                    member.linkname = f'{prefix}/{member.linkname}'
+                    member.pax_headers.pop('linkpath', None)
                 archive.addfile(member, content)
             for name in DEPENDENCIES:
                 archive.add(ROOT / 'inputs' / name, arcname=f'{prefix}/inputs/{name}')
             archive.add(evidence, arcname=f'{prefix}/evidence/finals')
         with tarfile.open(temporary) as archive:
             members = set(archive.getnames())
+            assert all(name.startswith(prefix + '/') for name in members)
             assert f'{prefix}/SOURCE_PROVENANCE.json' in members
             assert f'{prefix}/assets/competition-first-frame.png' not in members
             assert not any(path.endswith('.safetensors') for path in members)
