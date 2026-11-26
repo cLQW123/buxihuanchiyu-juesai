@@ -22,7 +22,10 @@ def build():
                  with_attn_mask=(0,), causal_variant=(2,),
                  dtype=(ninetoothed.bfloat16,), block_size_m=(32,), block_size_n=(32,)),
             caller="cuda", op_name="flash_attention",
-            output_dir=infiniop.ninetoothed.build.BUILD_DIRECTORY_PATH)
+            output_dir=infiniop.ninetoothed.build.BUILD_DIRECTORY_PATH,
+            extra_variants=(dict(with_kv_cache=0, emb_dim=128, is_causal=0,
+                                 with_attn_mask=0, causal_variant=2,
+                                 dtype=ninetoothed.bfloat16, block_size_m=64, block_size_n=32),))
 
     with_kv_cache_values = (0,)
     emb_dim_values = (16, 32, 64, 128, 256)

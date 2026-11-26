@@ -8,6 +8,9 @@
 #include "../../../../../build/ninetoothed/flash_attention.h"
 #include "../../../ninetoothed/utils.h"
 
+#include <cstdlib>
+#include <string_view>
+
 namespace op::flash_attention::ninetoothed {
 
 class Descriptor final : public InfiniopDescriptor {
@@ -70,7 +73,11 @@ public:
         const auto causal_variant_{2};
         const auto dtype_{_dtype};
 
-        constexpr auto block_size_m_{32};
+        const char *mode = std::getenv("SGCUP_H3_OPTIMIZATIONS");
+        const bool use_wide_query_tile = mode && std::string_view(mode) == "1"
+            && !_is_causal && emb_dim_ == 128 && _dtype == INFINI_DTYPE_BF16
+            && _query_shape[2] >= 4096 && _query_shape[2] == _key_shape[2];
+        const auto block_size_m_{use_wide_query_tile ? 64 : 32};
         constexpr auto block_size_n_{32};
 
         if (launch_flash_attention(stream,

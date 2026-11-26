@@ -15,7 +15,7 @@ BUILD_DIRECTORY_PATH = (
 )
 
 
-def build(premake, constexpr_param_grid, caller, op_name, output_dir):
+def build(premake, constexpr_param_grid, caller, op_name, output_dir, *, extra_variants=()):
     headers = []
     all_param_names = []
     combinations = []
@@ -26,9 +26,7 @@ def build(premake, constexpr_param_grid, caller, op_name, output_dir):
     with concurrent.futures.ProcessPoolExecutor(max_workers=max_workers) as executor:
         futures = []
 
-        for combination in tuple(
-            _generate_param_value_combinations(constexpr_param_grid)
-        ):
+        for combination in (*_generate_param_value_combinations(constexpr_param_grid), *extra_variants):
             future = executor.submit(
                 _make, premake, combination, caller, op_name, output_dir
             )
