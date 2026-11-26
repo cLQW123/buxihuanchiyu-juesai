@@ -15,7 +15,7 @@ from create_reference import COMPARE_SHA
 
 GPU_LIST = '0,1,2,3,4,5,6,7'
 ENTRY_DIR = ROOT / 'Projects/InfiniLM/examples'
-TIMING = re.compile(r'^\s*([a-z_.]+)\s+(\d+\.\d+) s(?: \((\d+) calls?[^\n]*\))?', re.M)
+TIMING = re.compile(r'^\s*([a-z][a-z0-9_.]*)\s+(\d+\.\d+) s(?: \((\d+) calls?[^\n]*\))?', re.M)
 
 
 def read_cases(path):
