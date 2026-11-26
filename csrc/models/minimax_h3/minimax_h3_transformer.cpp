@@ -1,4 +1,5 @@
 #include "minimax_h3_transformer.hpp"
+#include "adaln_ninetoothed.hpp"
 
 #include "../../global_state/global_state.hpp"
 #include "../models_registry.hpp"
@@ -354,25 +355,32 @@ infinicore::Tensor MiniMaxH3TransformerBlock::forward(
     const std::optional<infinicore::Tensor> &rotary_cos_sin_cache) const {
     auto modulation = adaln_proj_->forward(temb)->view(
         {temb->size(0) * H3_MODALITY_COUNT, 6 * hidden_size_});
-    auto token_modulation = gather_rows(modulation, adaln_indices)->unsqueeze(0);
-    auto shift_msa = token_modulation->narrow({{2, 0, hidden_size_}});
-    auto scale_msa = token_modulation->narrow({{2, hidden_size_, hidden_size_}});
-    auto gate_msa = token_modulation->narrow({{2, 2 * hidden_size_, hidden_size_}});
-    auto shift_mlp = token_modulation->narrow({{2, 3 * hidden_size_, hidden_size_}});
-    auto scale_mlp = token_modulation->narrow({{2, 4 * hidden_size_, hidden_size_}});
-    auto gate_mlp = token_modulation->narrow({{2, 5 * hidden_size_, hidden_size_}});
+    const bool fused = adaln::enabled(hidden_states, adaln_indices);
+    auto table = fused ? modulation : gather_rows(modulation, adaln_indices);
+    auto modulate = [&](const infinicore::Tensor &normalized, size_t start) {
+        auto shift = table->narrow({{1, start * hidden_size_, hidden_size_}});
+        auto scale = table->narrow({{1, (start + 1) * hidden_size_, hidden_size_}});
+        if (fused) {
+            return adaln::run(normalized, adaln_indices, shift, scale, false);
+        }
+        return apply_adaln(normalized, scale->unsqueeze(0), shift->unsqueeze(0));
+    };
+    auto gated_residual = [&](const infinicore::Tensor &residual,
+                              const infinicore::Tensor &update, size_t column) {
+        auto gate = table->narrow({{1, column * hidden_size_, hidden_size_}});
+        if (fused) {
+            return adaln::run(residual, adaln_indices, update, gate, true);
+        }
+        return infinicore::op::add(residual, infinicore::op::mul(gate->unsqueeze(0), update));
+    };
 
-    auto normalized = norm1_->forward(hidden_states);
-    normalized = apply_adaln(normalized, scale_msa, shift_msa);
+    auto normalized = modulate(norm1_->forward(hidden_states), 0);
     auto attention_output = attn_->forward(normalized, rope, position_ids, rotary_cos_sin_cache);
-    auto output = infinicore::op::add(
-        hidden_states, infinicore::op::mul(gate_msa, attention_output));
+    auto output = gated_residual(hidden_states, attention_output, 2);
 
-    normalized = norm2_->forward(output);
-    normalized = apply_adaln(normalized, scale_mlp, shift_mlp);
+    normalized = modulate(norm2_->forward(output), 3);
     auto mlp_output = ff_->forward(normalized);
-    output = infinicore::op::add(output, infinicore::op::mul(gate_mlp, mlp_output));
-    return output;
+    return gated_residual(output, mlp_output, 5);
 }
 
 MiniMaxH3TimeEmbedder::MiniMaxH3TimeEmbedder(size_t input_dim,
@@ -428,6 +436,11 @@ MiniMaxH3OutputNorm::forward(const infinicore::Tensor &hidden_states,
                              const infinicore::Tensor &timestep_indices) const {
     auto activated = cast_to(infinicore::op::silu(temb), dtype_);
     auto modulation = linear_forward(linear_, activated);
+    if (adaln::enabled(hidden_states, timestep_indices)) {
+        auto shift = modulation->narrow({{1, 0, hidden_size_}});
+        auto scale = modulation->narrow({{1, hidden_size_, hidden_size_}});
+        return adaln::run(norm_->forward(hidden_states), timestep_indices, shift, scale, false);
+    }
     auto token_modulation = gather_rows(modulation, timestep_indices)->unsqueeze(0);
     auto shift = token_modulation->narrow({{2, 0, hidden_size_}});
     auto scale = token_modulation->narrow({{2, hidden_size_, hidden_size_}});
