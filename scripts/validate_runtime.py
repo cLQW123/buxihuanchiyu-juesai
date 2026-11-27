@@ -12,6 +12,9 @@ prefix = Path(os.environ['INFINI_ROOT']).resolve()
 for name in ('libinfinirt.so', 'libinfiniop.so', 'libinfinicore_cpp_api.so',
              'mha_ninetoothed.so'):
     ctypes.CDLL(str(prefix / 'lib' / name), mode=ctypes.RTLD_GLOBAL)
+infiniop = ctypes.CDLL(str(prefix / 'lib/libinfiniop.so'))
+if not hasattr(infiniop, 'launch_flash_attention_bf16_bshd_128_32_contiguous'):
+    raise RuntimeError('The rebuilt InfiniCore library lacks the 128 × 32 attention variant')
 import infinicore as core
 from infinicore.lib import _infinicore
 from infinicore.utils import to_infinicore_dtype
@@ -142,22 +145,29 @@ with torch.inference_mode():
     # Q and K have contiguous BSHD storage. V is a view into packed QKV.
     q, k = (torch.randn((1, 16821, 7, 128), device='cuda', dtype=torch.bfloat16) for _ in range(2))
     v = torch.randn((1, 16821, 3, 7, 128), device='cuda', dtype=torch.bfloat16)[:, :, 2]
-    previous, current = torch.empty_like(q), torch.empty_like(q)
+    previous, current, wide = (torch.empty_like(q) for _ in range(3))
     torch.cuda.synchronize(device)
     contiguous_mode = os.environ.get('SGCUP_H3_CONTIGUOUS_ATTENTION')
+    wide_mode = os.environ.get('SGCUP_H3_WIDE_ATTENTION')
     try:
         os.environ['SGCUP_H3_OPTIMIZATIONS'] = '1'
-        for mode, output in (('0', previous), ('1', current)):
-            os.environ['SGCUP_H3_CONTIGUOUS_ATTENTION'] = mode
+        for contiguous, use_wide, output in (('0', '0', previous), ('1', '0', current), ('1', '1', wide)):
+            os.environ['SGCUP_H3_CONTIGUOUS_ATTENTION'] = contiguous
+            os.environ['SGCUP_H3_WIDE_ATTENTION'] = use_wide
             core.mha(storage(q), storage(k), storage(v), scale=128 ** -.5,
                      is_causal=False, out=storage(output))
         check('h3-attention-contiguous-bshd', current, previous, device, exact=True)
+        check('h3-attention-contiguous-query-tile128', wide, current, device, exact=True)
     finally:
         os.environ['SGCUP_H3_OPTIMIZATIONS'] = optimization_mode
         if contiguous_mode is None:
             os.environ.pop('SGCUP_H3_CONTIGUOUS_ATTENTION', None)
         else:
             os.environ['SGCUP_H3_CONTIGUOUS_ATTENTION'] = contiguous_mode
+        if wide_mode is None:
+            os.environ.pop('SGCUP_H3_WIDE_ATTENTION', None)
+        else:
+            os.environ['SGCUP_H3_WIDE_ATTENTION'] = wide_mode
 
 manifest = {'scope': 'rebuilt native dispatch on all eight devices',
             'modules': {name: {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}

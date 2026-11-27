@@ -190,7 +190,7 @@ index 12e4b370..3cc75752 100644
                 nt.Tensor(5, dtype=dtype, other=0),
                 nt.Tensor(1, dtype=dtype, other=0),
 diff --git a/src/infiniop/ops/flash_attention/ninetoothed/build.py b/src/infiniop/ops/flash_attention/ninetoothed/build.py
-index ea3075c3..b7ee68fe 100644
+index ea3075c3..6aed0285 100644
 --- a/src/infiniop/ops/flash_attention/ninetoothed/build.py
 +++ b/src/infiniop/ops/flash_attention/ninetoothed/build.py
 @@ -1,3 +1,4 @@
@@ -211,13 +211,12 @@ index ea3075c3..b7ee68fe 100644
  def build():
  
      env_vars_to_check = ["MACA_HOME", "MACA_PATH", "MACA_ROOT"]
-@@ -16,13 +23,23 @@ def build():
+@@ -16,13 +23,28 @@ def build():
  
      if os.getenv("INFINICORE_NINETOOTHED_PROFILE") == "fl2va":
          from .flash_attention_scaled import premake
 -        return infiniop.ninetoothed.build.build(
 +        output_dir = infiniop.ninetoothed.build.BUILD_DIRECTORY_PATH
-+        kernel_name = "flash_attention_bf16_bshd_64_32_contiguous"
 +        variant = dict(with_kv_cache=0, emb_dim=128, is_causal=0, with_attn_mask=0,
 +                       causal_variant=2, dtype=ninetoothed.bfloat16, block_size_m=64, block_size_n=32)
 +        infiniop.ninetoothed.build.build(
@@ -230,25 +229,35 @@ index ea3075c3..b7ee68fe 100644
 +            caller="cuda", op_name="flash_attention", output_dir=output_dir,
 +            extra_variants=(variant,),
 +        )
-+        if not all((output_dir / f"{kernel_name}.{suffix}").is_file() for suffix in ("h", "so")):
++        pending = []
++        for rows in (64, 128):
++            name = f"flash_attention_bf16_bshd_{rows}_32_contiguous"
++            if not all((output_dir / f"{name}.{suffix}").is_file() for suffix in ("h", "so")):
++                pending.append((dict(variant, block_size_m=rows), name))
++        if pending:
 +            # The worker for this op may build another op after returning to the outer pool.
 +            with concurrent.futures.ProcessPoolExecutor(max_workers=1) as executor:
-+                executor.submit(_build_contiguous, premake, variant, kernel_name, output_dir).result()
++                for parameters, name in pending:
++                    executor.submit(_build_contiguous, premake, parameters, name, output_dir).result()
 +        return
  
      with_kv_cache_values = (0,)
      emb_dim_values = (16, 32, 64, 128, 256)
 diff --git a/src/infiniop/ops/flash_attention/ninetoothed/descriptor.h b/src/infiniop/ops/flash_attention/ninetoothed/descriptor.h
-index 313c32b3..843679f9 100644
+index 313c32b3..1a23920c 100644
 --- a/src/infiniop/ops/flash_attention/ninetoothed/descriptor.h
 +++ b/src/infiniop/ops/flash_attention/ninetoothed/descriptor.h
-@@ -8,6 +8,14 @@
+@@ -8,6 +8,18 @@
  #include "../../../../../build/ninetoothed/flash_attention.h"
  #include "../../../ninetoothed/utils.h"
  
 +#if defined(ENABLE_HYGON_API) && __has_include("../../../../../build/ninetoothed/flash_attention_bf16_bshd_64_32_contiguous.h")
 +#include "../../../../../build/ninetoothed/flash_attention_bf16_bshd_64_32_contiguous.h"
 +#define INFINI_HAS_FL2VA_BSHD_ATTENTION
++#endif
++#if defined(ENABLE_HYGON_API) && __has_include("../../../../../build/ninetoothed/flash_attention_bf16_bshd_128_32_contiguous.h")
++#include "../../../../../build/ninetoothed/flash_attention_bf16_bshd_128_32_contiguous.h"
++#define INFINI_HAS_FL2VA_WIDE_BSHD_ATTENTION
 +#endif
 +
 +#include <cstdlib>
@@ -257,7 +266,7 @@ index 313c32b3..843679f9 100644
  namespace op::flash_attention::ninetoothed {
  
  class Descriptor final : public InfiniopDescriptor {
-@@ -48,8 +56,10 @@ public:
+@@ -48,8 +60,10 @@ public:
                               const void *v,
                               const void *total_kv_len,
                               void *stream) const {
@@ -270,7 +279,7 @@ index 313c32b3..843679f9 100644
  
          auto query{::ninetoothed::Tensor{q, _query_shape, _query_strides}};
          auto key{::ninetoothed::Tensor{k, _key_shape, _key_strides}};
-@@ -57,11 +67,11 @@ public:
+@@ -57,11 +71,11 @@ public:
          auto total_kv_length{::ninetoothed::Tensor{total_kv_len, _total_kv_shape, _total_kv_strides}};
  
          NineToothedTensor attn_mask{nullptr, empty_shape, empty_strides};
@@ -285,7 +294,7 @@ index 313c32b3..843679f9 100644
  
          const auto with_kv_cache_{0};
          const auto emb_dim_{_query_shape[3]};
-@@ -70,7 +80,24 @@ public:
+@@ -70,7 +84,32 @@ public:
          const auto causal_variant_{2};
          const auto dtype_{_dtype};
  
@@ -302,6 +311,14 @@ index 313c32b3..843679f9 100644
 +        if (device_type == INFINI_DEVICE_HYGON && contiguous && std::string_view(contiguous) == "1"
 +            && use_wide_query_tile
 +            && bshd(_query_strides) && bshd(_key_strides) && bshd(_value_strides) && bshd(_output_strides)) {
++#ifdef INFINI_HAS_FL2VA_WIDE_BSHD_ATTENTION
++            const char *wide = std::getenv("SGCUP_H3_WIDE_ATTENTION");
++            if (_query_shape[2] >= 8192 && wide && std::string_view(wide) == "1") {
++                return launch_flash_attention_bf16_bshd_128_32_contiguous(stream, query, key, value,
++                        total_kv_length, attn_mask, is_causal, scale, output, with_attn_mask, causal_variant)
++                    ? INFINI_STATUS_NOT_IMPLEMENTED : INFINI_STATUS_SUCCESS;
++            }
++#endif
 +            return launch_flash_attention_bf16_bshd_64_32_contiguous(stream, query, key, value,
 +                    total_kv_length, attn_mask, is_causal, scale, output, with_attn_mask, causal_variant)
 +                ? INFINI_STATUS_NOT_IMPLEMENTED : INFINI_STATUS_SUCCESS;
@@ -311,7 +328,7 @@ index 313c32b3..843679f9 100644
          constexpr auto block_size_n_{32};
  
          if (launch_flash_attention(stream,
-@@ -144,4 +171,6 @@ private:
+@@ -144,4 +183,6 @@ private:
  
  } // namespace op::flash_attention::ninetoothed
  

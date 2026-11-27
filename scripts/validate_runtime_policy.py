@@ -27,8 +27,10 @@ def collect_runtime_policy(root, prefix):
                           ('SGCUP_VIDEO_VAE_ENCODER_CONV_TILING', '1'),
                           ('SGCUP_H3_COMBINED_OUTPUT_COPIES', '0'),
                           ('SGCUP_H3_CONTIGUOUS_ATTENTION', '1'),
+                          ('SGCUP_H3_WIDE_ATTENTION', '1'),
                           ('SGCUP_RELEASE_CONDITION_ENCODER', '1'),
                           ('SGCUP_DEFER_H3_LOAD', '1'),
+                          ('SGCUP_FL2VA_WEIGHT_LOAD', '1'),
                           ('SGCUP_AUDIO_VAE_FUSED_SNAKE', '0'), ('SGCUP_AUDIO_VAE_VECTOR_PHASES', '0'),
                           ('SGCUP_AUDIO_VAE_CONV_TILING', '0')):
         value = os.environ.get(name, default)
@@ -66,6 +68,9 @@ def collect_runtime_policy(root, prefix):
                  'flash_attention_bf16_bshd_64_32_contiguous.so'):
         if not (generated / name).is_file():
             raise RuntimeError(f'Missing the generated H3 attention kernel {name}')
+    if (switches['SGCUP_H3_WIDE_ATTENTION'] == '1'
+            and not (generated / 'flash_attention_bf16_bshd_128_32_contiguous.so').is_file()):
+        raise RuntimeError('Missing the generated 128 × 32 H3 attention kernel')
     for operation in ('kv_caching', 'flash_attention', 'swiglu'):
         kernels = sorted(generated.glob(operation + '_*.so'))
         if not kernels:

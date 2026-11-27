@@ -296,8 +296,88 @@ index aeb3f5d7..666b6843 100644
  
  private:
      size_t hidden_size_;
+diff --git a/python/infinilm/modeling_utils.py b/python/infinilm/modeling_utils.py
+index 2efe969a..82883414 100644
+--- a/python/infinilm/modeling_utils.py
++++ b/python/infinilm/modeling_utils.py
+@@ -106,6 +106,8 @@ def load_state_dict(
+     dtype=torch.bfloat16,
+     preserve_fp32_suffixes: Tuple[str, ...] = (".e_score_correction_bias",),
+     preserve_fp32_prefixes: tuple[str, ...] = (),
++    *,
++    allowed_keys: set[str] | None = None,
+ ) -> Dict[str, torch.Tensor]:
+     """
+     Reads a `safetensor` checkpoint file. We load the checkpoint on "cpu" by default.
+@@ -128,6 +130,8 @@ def load_state_dict(
+             )
+ 
+         for k in f.keys():
++            if allowed_keys is not None and k not in allowed_keys:
++                continue
+             tensor = f.get_tensor(k)
+             # MoE router correction bias is consumed as FP32 by moe_topk_softmax.
+             preserve_fp32 = (
+@@ -199,6 +203,8 @@ def load_model_state_dict_by_file(
+     model: infinicore.nn.Module,
+     model_path: str,
+     dtype=infinicore.dtype,
++    *,
++    fl2va_weight_loading: bool = False,
+ ) -> Dict[str, infinicore.Tensor]:
+     """
+     Load the model weights from file.
+@@ -225,6 +231,13 @@ def load_model_state_dict_by_file(
+     weights_processed = False
+ 
+     remapper = _WEIGHT_REMAPPER.get(model_type)
++    # The conditioner requests a declared subset of the original checkpoint.
++    # Filter only when the checkpoint names already match the native names.
++    allowed_keys = None
++    if fl2va_weight_loading and load_only_model_keys and remapper is None:
++        allowed_keys = model_key_set.copy()
++        if "lm_head.weight" in allowed_keys:
++            allowed_keys.add("model.embed_tokens.weight")
+     preserve_fp32_prefixes = (
+         (
+             "proj_in.",
+@@ -250,7 +263,8 @@ def load_model_state_dict_by_file(
+             index_data = json.load(f)
+         weight_map = index_data.get("weight_map", {})
+         unique_filenames = set(weight_map.values())
+-        file_list = [os.path.join(model_path, fname) for fname in unique_filenames]
++        filenames = sorted(unique_filenames) if fl2va_weight_loading else unique_filenames
++        file_list = [os.path.join(model_path, fname) for fname in filenames]
+     else:
+         # Priority 2: If no index file, scan all safetensors files.
+         print("No index file found. Scanning all safetensors files...")
+@@ -269,6 +283,7 @@ def load_model_state_dict_by_file(
+                 dtype=torch_dtype,
+                 preserve_fp32_suffixes=preserve_fp32_suffixes,
+                 preserve_fp32_prefixes=preserve_fp32_prefixes,
++                allowed_keys=allowed_keys,
+             )
+ 
+             # Apply model-specific weight remapping
+@@ -304,13 +319,15 @@ def load_model_state_dict_by_file(
+             infinicore.sync_device()
+             del model_param_infini
+             del model_param
+-            gc.collect()
++            if not fl2va_weight_loading:
++                gc.collect()
+         if not (
+             "lm_head.weight" in model_keys
+             and "lm_head.weight" not in already_loaded_keys
+             and embed_tokens_torch_unscaled is not None
+         ):
+             embed_tokens_torch_unscaled = None
++        if fl2va_weight_loading or embed_tokens_torch_unscaled is None:
+             gc.collect()
+ 
+         model.process_weights_after_loading()
 diff --git a/python/infinilm/multimodal/minimax_h3.py b/python/infinilm/multimodal/minimax_h3.py
-index 876d11f6..e173350b 100644
+index 876d11f6..49e6e65c 100644
 --- a/python/infinilm/multimodal/minimax_h3.py
 +++ b/python/infinilm/multimodal/minimax_h3.py
 @@ -1,6 +1,8 @@
@@ -341,7 +421,7 @@ index 876d11f6..e173350b 100644
              hf_config_overrides={
                  "condition_encoder_mode": True,
                  "condition_encoder_num_hidden_layers": self.num_hidden_layers,
-@@ -192,15 +202,19 @@ class MiniMaxH3ConditionEncoder(Qwen3VLForConditionalGeneration):
+@@ -192,15 +202,20 @@ class MiniMaxH3ConditionEncoder(Qwen3VLForConditionalGeneration):
                  "skip_sampling": True,
              },
          )
@@ -353,6 +433,7 @@ index 876d11f6..e173350b 100644
                  str(self.text_encoder_path),
 -                dtype=self.engine.dtype,
 +                dtype=engine.dtype,
++                fl2va_weight_loading=os.environ.get("SGCUP_FL2VA_WEIGHT_LOAD") == "1",
              )
 +        return engine
  
@@ -366,7 +447,7 @@ index 876d11f6..e173350b 100644
  
      @property
      def dtype(self) -> torch.dtype:
-@@ -383,6 +397,8 @@ class MiniMaxH3ConditionEncoder(Qwen3VLForConditionalGeneration):
+@@ -383,6 +398,8 @@ class MiniMaxH3ConditionEncoder(Qwen3VLForConditionalGeneration):
      def encode(self, model_inputs: Mapping[str, Any]) -> torch.Tensor:
          native_inputs = self._prepare_native_inputs(model_inputs)
          input_ids = native_inputs.pop("input_ids")
@@ -375,7 +456,7 @@ index 876d11f6..e173350b 100644
          _synchronize_torch_cuda()
          output = self.engine.forward_raw(input_ids, **native_inputs)
          return MiniMaxH3TransformerRunner._to_torch(output["logits"], self.torch_device)
-@@ -407,6 +423,7 @@ class MiniMaxH3TransformerRunner:
+@@ -407,6 +424,7 @@ class MiniMaxH3TransformerRunner:
          tp_size: int = 1,
          tp_device_ids: Sequence[int] | None = None,
          load_weights: bool = True,
@@ -383,7 +464,7 @@ index 876d11f6..e173350b 100644
      ) -> None:
          self.transformer_path = Path(transformer_path)
          if (self.transformer_path / "transformer" / "config.json").is_file():
-@@ -425,19 +442,35 @@ class MiniMaxH3TransformerRunner:
+@@ -425,19 +443,36 @@ class MiniMaxH3TransformerRunner:
              distributed_config = DistConfig(tp_size=tp_size)
  
          self.device = infinicore.device(_runtime_device_type(device), device_id)
@@ -413,6 +494,7 @@ index 876d11f6..e173350b 100644
                  str(self.transformer_path),
 -                dtype=self.engine.dtype,
 +                dtype=engine.dtype,
++                fl2va_weight_loading=os.environ.get("SGCUP_FL2VA_WEIGHT_LOAD") == "1",
              )
 +        return engine
 +
@@ -426,7 +508,7 @@ index 876d11f6..e173350b 100644
  
      @staticmethod
      def _to_infinicore(tensor: torch.Tensor) -> infinicore.Tensor:
-@@ -456,6 +489,19 @@ class MiniMaxH3TransformerRunner:
+@@ -456,6 +491,19 @@ class MiniMaxH3TransformerRunner:
          _synchronize_torch_cuda()
          return output
  
@@ -446,7 +528,7 @@ index 876d11f6..e173350b 100644
      def __call__(
          self,
          inputs: MiniMaxH3TransformerInputs,
-@@ -486,8 +532,11 @@ class MiniMaxH3TransformerRunner:
+@@ -486,8 +534,11 @@ class MiniMaxH3TransformerRunner:
          audio = output["hidden_states"]
          if return_torch:
              torch_device = inputs.video_hidden_states.device
@@ -460,7 +542,7 @@ index 876d11f6..e173350b 100644
          return MiniMaxH3TransformerOutput(sample=video, audio_sample=audio)
  
  
-@@ -503,7 +552,7 @@ class MiniMaxH3DiffusersAdapter(torch.nn.Module):
+@@ -503,7 +554,7 @@ class MiniMaxH3DiffusersAdapter(torch.nn.Module):
          super().__init__()
          self.runner = runner
          self._dtype = dtype
