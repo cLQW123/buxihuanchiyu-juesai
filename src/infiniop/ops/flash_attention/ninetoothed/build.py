@@ -20,6 +20,15 @@ def build():
         kernel_name = "flash_attention_bf16_bshd_64_32_contiguous"
         variant = dict(with_kv_cache=0, emb_dim=128, is_causal=0, with_attn_mask=0,
                        causal_variant=2, dtype=ninetoothed.bfloat16, block_size_m=64, block_size_n=32)
+        # Build the generic variants in child processes before this process initializes the device.
+        infiniop.ninetoothed.build.build(
+            premake,
+            dict(with_kv_cache=(0,), emb_dim=(64, 72, 128), is_causal=(0, 1),
+                 with_attn_mask=(0,), causal_variant=(2,),
+                 dtype=(ninetoothed.bfloat16,), block_size_m=(32,), block_size_n=(32,)),
+            caller="cuda", op_name="flash_attention", output_dir=output_dir,
+            extra_variants=(variant,),
+        )
         if not all((output_dir / f"{kernel_name}.{suffix}").is_file() for suffix in ("h", "so")):
             profile = os.environ.get("NINETOOTHED_AOT_VARIANT_PROFILE")
             os.environ["NINETOOTHED_AOT_VARIANT_PROFILE"] = "contiguous"
@@ -31,16 +40,7 @@ def build():
                     os.environ.pop("NINETOOTHED_AOT_VARIANT_PROFILE", None)
                 else:
                     os.environ["NINETOOTHED_AOT_VARIANT_PROFILE"] = profile
-        return infiniop.ninetoothed.build.build(
-            premake,
-            dict(with_kv_cache=(0,), emb_dim=(64, 72, 128), is_causal=(0, 1),
-                 with_attn_mask=(0,), causal_variant=(2,),
-                 dtype=(ninetoothed.bfloat16,), block_size_m=(32,), block_size_n=(32,)),
-            caller="cuda", op_name="flash_attention",
-            output_dir=output_dir,
-            extra_variants=(dict(with_kv_cache=0, emb_dim=128, is_causal=0,
-                                 with_attn_mask=0, causal_variant=2,
-                                 dtype=ninetoothed.bfloat16, block_size_m=64, block_size_n=32),))
+        return
 
     with_kv_cache_values = (0,)
     emb_dim_values = (16, 32, 64, 128, 256)
