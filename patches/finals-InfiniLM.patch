@@ -104,7 +104,7 @@ index 00000000..7450b849
 +
 +} // namespace infinilm::models::minimax_h3::adaln
 diff --git a/csrc/models/minimax_h3/minimax_h3_transformer.cpp b/csrc/models/minimax_h3/minimax_h3_transformer.cpp
-index 9850a1cb..eb1db833 100644
+index 9850a1cb..2e5ae427 100644
 --- a/csrc/models/minimax_h3/minimax_h3_transformer.cpp
 +++ b/csrc/models/minimax_h3/minimax_h3_transformer.cpp
 @@ -1,4 +1,5 @@
@@ -113,8 +113,69 @@ index 9850a1cb..eb1db833 100644
  
  #include "../../global_state/global_state.hpp"
  #include "../models_registry.hpp"
-@@ -354,25 +355,32 @@ infinicore::Tensor MiniMaxH3TransformerBlock::forward(
-     const std::optional<infinicore::Tensor> &rotary_cos_sin_cache) const {
+@@ -33,6 +34,17 @@ namespace {
+ 
+ constexpr size_t H3_MODALITY_COUNT = 3;
+ 
++infinicore::Tensor flash_lengths(size_t batch, size_t sequence, const infinicore::Device &device) {
++    if (sequence > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
++        throw std::runtime_error("MiniMaxH3Attention: sequence length exceeds int32 range");
++    }
++    std::vector<int32_t> lengths(batch, static_cast<int32_t>(sequence));
++    auto result = infinicore::Tensor::empty({batch}, infinicore::DataType::I32, device);
++    infinicore::context::setDevice(device);
++    infinicore::context::memcpyH2D(result->data(), lengths.data(), lengths.size() * sizeof(int32_t), false);
++    return result;
++}
++
+ infinicore::Tensor cast_to(const infinicore::Tensor &input,
+                            const infinicore::DataType &dtype) {
+     if (input->dtype() == dtype) {
+@@ -122,7 +134,8 @@ infinicore::Tensor MiniMaxH3Attention::forward(
+     const infinicore::Tensor &hidden_states,
+     const std::shared_ptr<infinicore::nn::RoPE> &rope,
+     const std::optional<infinicore::Tensor> &position_ids,
+-    const std::optional<infinicore::Tensor> &rotary_cos_sin_cache) const {
++    const std::optional<infinicore::Tensor> &rotary_cos_sin_cache,
++    const infinicore::Tensor &attention_lengths) const {
+     if (hidden_states->shape().size() != 3) {
+         throw std::runtime_error(
+             "MiniMaxH3Attention: hidden_states must be [batch, seq, hidden]");
+@@ -185,21 +198,13 @@ infinicore::Tensor MiniMaxH3Attention::forward(
+     }
+     infinicore::Tensor output;
+     if (query->device().getType() == infinicore::Device::Type::HYGON) {
+-        if (sequence_length > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
+-            throw std::runtime_error("MiniMaxH3Attention: sequence length exceeds int32 range");
+-        }
+-        // The NineToothed FlashAttention interface uses BHSD views and one
+-        // valid KV length per batch item. Only host metadata is constructed here.
+-        std::vector<int32_t> lengths(batch_size, static_cast<int32_t>(sequence_length));
+-        auto total_kv_len = infinicore::Tensor::empty(
+-            {batch_size}, infinicore::DataType::I32, query->device());
+-        infinicore::context::setDevice(query->device());
+-        infinicore::context::memcpyH2D(
+-            total_kv_len->data(), lengths.data(), lengths.size() * sizeof(int32_t), false);
+-        output = infinicore::op::flash_attention(
++        auto lengths = attention_lengths ? attention_lengths
++                                         : flash_lengths(batch_size, sequence_length, query->device());
++        // Store directly in the layout consumed by the output projection.
++        output = infinicore::Tensor::empty(query->shape(), query->dtype(), query->device());
++        infinicore::op::flash_attention_(output->permute({0, 2, 1, 3}),
+             query->permute({0, 2, 1, 3}), key->permute({0, 2, 1, 3}),
+-            value->permute({0, 2, 1, 3}), total_kv_len, scale_, false);
+-        output = output->permute({0, 2, 1, 3})->contiguous();
++            value->permute({0, 2, 1, 3}), lengths, scale_, false);
+     } else {
+         output = infinicore::op::mha(query, key, value, std::nullopt, scale_, false);
+     }
+@@ -351,28 +356,36 @@ infinicore::Tensor MiniMaxH3TransformerBlock::forward(
+     const infinicore::Tensor &adaln_indices,
+     const std::shared_ptr<infinicore::nn::RoPE> &rope,
+     const infinicore::Tensor &position_ids,
+-    const std::optional<infinicore::Tensor> &rotary_cos_sin_cache) const {
++    const std::optional<infinicore::Tensor> &rotary_cos_sin_cache,
++    const infinicore::Tensor &attention_lengths) const {
      auto modulation = adaln_proj_->forward(temb)->view(
          {temb->size(0) * H3_MODALITY_COUNT, 6 * hidden_size_});
 -    auto token_modulation = gather_rows(modulation, adaln_indices)->unsqueeze(0);
@@ -127,6 +188,12 @@ index 9850a1cb..eb1db833 100644
 -
 -    auto normalized = norm1_->forward(hidden_states);
 -    normalized = apply_adaln(normalized, scale_msa, shift_msa);
+-    auto attention_output = attn_->forward(normalized, rope, position_ids, rotary_cos_sin_cache);
+-    auto output = infinicore::op::add(
+-        hidden_states, infinicore::op::mul(gate_msa, attention_output));
+-
+-    normalized = norm2_->forward(output);
+-    normalized = apply_adaln(normalized, scale_mlp, shift_mlp);
 +    const bool fused = adaln::enabled(hidden_states, adaln_indices);
 +    auto table = fused ? modulation : gather_rows(modulation, adaln_indices);
 +    auto modulate = [&](const infinicore::Tensor &normalized, size_t start) {
@@ -147,13 +214,9 @@ index 9850a1cb..eb1db833 100644
 +    };
 +
 +    auto normalized = modulate(norm1_->forward(hidden_states), 0);
-     auto attention_output = attn_->forward(normalized, rope, position_ids, rotary_cos_sin_cache);
--    auto output = infinicore::op::add(
--        hidden_states, infinicore::op::mul(gate_msa, attention_output));
++    auto attention_output = attn_->forward(normalized, rope, position_ids, rotary_cos_sin_cache, attention_lengths);
 +    auto output = gated_residual(hidden_states, attention_output, 2);
- 
--    normalized = norm2_->forward(output);
--    normalized = apply_adaln(normalized, scale_mlp, shift_mlp);
++
 +    normalized = modulate(norm2_->forward(output), 3);
      auto mlp_output = ff_->forward(normalized);
 -    output = infinicore::op::add(output, infinicore::op::mul(gate_mlp, mlp_output));
@@ -162,7 +225,7 @@ index 9850a1cb..eb1db833 100644
  }
  
  MiniMaxH3TimeEmbedder::MiniMaxH3TimeEmbedder(size_t input_dim,
-@@ -428,6 +436,11 @@ MiniMaxH3OutputNorm::forward(const infinicore::Tensor &hidden_states,
+@@ -428,6 +441,11 @@ MiniMaxH3OutputNorm::forward(const infinicore::Tensor &hidden_states,
                               const infinicore::Tensor &timestep_indices) const {
      auto activated = cast_to(infinicore::op::silu(temb), dtype_);
      auto modulation = linear_forward(linear_, activated);
@@ -174,6 +237,65 @@ index 9850a1cb..eb1db833 100644
      auto token_modulation = gather_rows(modulation, timestep_indices)->unsqueeze(0);
      auto shift = token_modulation->narrow({{2, 0, hidden_size_}});
      auto scale = token_modulation->narrow({{2, hidden_size_, hidden_size_}});
+@@ -557,12 +575,11 @@ InfinilmModel::Output MiniMaxH3Transformer::forward(const Input &input) const {
+ 
+     auto hidden_states = infinicore::Tensor::zeros(
+         {1, sequence_length, hidden_size_}, dtype_, text_embeds->device());
+-    hidden_states = infinicore::op::index_copy(
+-        hidden_states, 1, input.text_indices.value(), text_embeds);
+-    hidden_states = infinicore::op::index_copy(
+-        hidden_states, 1, input.video_indices.value(), video_embeds);
+-    hidden_states = infinicore::op::index_copy(
+-        hidden_states, 1, input.audio_indices.value(), audio_embeds);
++    // This storage is private to the forward. Populate it directly instead of
++    // copying the full packed sequence before each modality's indexed write.
++    infinicore::op::index_copy_(hidden_states, hidden_states, 1, input.text_indices.value(), text_embeds);
++    infinicore::op::index_copy_(hidden_states, hidden_states, 1, input.video_indices.value(), video_embeds);
++    infinicore::op::index_copy_(hidden_states, hidden_states, 1, input.audio_indices.value(), audio_embeds);
+ 
+     auto temb = time_embedder_->forward(input.timestep.value());
+     auto timestep_indices = input.timestep_indices.value();
+@@ -571,11 +588,15 @@ InfinilmModel::Output MiniMaxH3Transformer::forward(const Input &input) const {
+     auto timestep_indices_x3 = infinicore::op::add(timestep_indices_x2, timestep_indices);
+     auto adaln_indices = infinicore::op::add(timestep_indices_x3, token_tags);
+     auto rope_positions = has_rotary_cache ? position_ids : position_ids->permute({1, 0});
++    infinicore::Tensor attention_lengths;
++    if (!transformer_blocks_.empty() && hidden_states->device().getType() == infinicore::Device::Type::HYGON) {
++        attention_lengths = flash_lengths(1, sequence_length, hidden_states->device());
++    }
+ 
+     for (size_t i = 0; i < transformer_blocks_.size(); ++i) {
+         hidden_states = transformer_blocks_[i]->forward(
+             hidden_states, temb, adaln_indices, rope_, rope_positions,
+-            input.rotary_cos_sin_cache);
++            input.rotary_cos_sin_cache, attention_lengths);
+     }
+ 
+     auto normalized = norm_out_->forward(hidden_states, temb, timestep_indices);
+diff --git a/csrc/models/minimax_h3/minimax_h3_transformer.hpp b/csrc/models/minimax_h3/minimax_h3_transformer.hpp
+index aeb3f5d7..666b6843 100644
+--- a/csrc/models/minimax_h3/minimax_h3_transformer.hpp
++++ b/csrc/models/minimax_h3/minimax_h3_transformer.hpp
+@@ -30,7 +30,8 @@ public:
+         const infinicore::Tensor &hidden_states,
+         const std::shared_ptr<infinicore::nn::RoPE> &rope = nullptr,
+         const std::optional<infinicore::Tensor> &position_ids = std::nullopt,
+-        const std::optional<infinicore::Tensor> &rotary_cos_sin_cache = std::nullopt) const;
++        const std::optional<infinicore::Tensor> &rotary_cos_sin_cache = std::nullopt,
++        const infinicore::Tensor &attention_lengths = {}) const;
+ 
+     void process_weights_after_loading() override;
+     void reset_runtime_state() const override;
+@@ -137,7 +138,8 @@ public:
+                                const infinicore::Tensor &adaln_indices,
+                                const std::shared_ptr<infinicore::nn::RoPE> &rope,
+                                const infinicore::Tensor &position_ids,
+-                               const std::optional<infinicore::Tensor> &rotary_cos_sin_cache = std::nullopt) const;
++                               const std::optional<infinicore::Tensor> &rotary_cos_sin_cache = std::nullopt,
++                               const infinicore::Tensor &attention_lengths = {}) const;
+ 
+ private:
+     size_t hidden_size_;
 diff --git a/python/infinilm/multimodal/ninetoothed_trace.py b/python/infinilm/multimodal/ninetoothed_trace.py
 index 82ab9cb6..5782f33f 100644
 --- a/python/infinilm/multimodal/ninetoothed_trace.py
@@ -232,7 +354,7 @@ index 82ab9cb6..5782f33f 100644
  
          return launch
 diff --git a/python/infinilm/multimodal/ninetoothed_vae.py b/python/infinilm/multimodal/ninetoothed_vae.py
-index 9d2cd46a..ef95364a 100644
+index 9d2cd46a..98866659 100644
 --- a/python/infinilm/multimodal/ninetoothed_vae.py
 +++ b/python/infinilm/multimodal/ninetoothed_vae.py
 @@ -1,5 +1,6 @@
@@ -263,7 +385,7 @@ index 9d2cd46a..ef95364a 100644
      for model_class, name, mode_class in (
          (video_class, "encode", NineToothedVAEEncoderMode),
          (video_class, "decode", NineToothedVAEVideoMode),
-@@ -36,8 +40,13 @@ def install_ninetoothed_vae(video_class, audio_class, evidence_path):
+@@ -36,8 +40,16 @@ def install_ninetoothed_vae(video_class, audio_class, evidence_path):
                  started = time.perf_counter()
                  item = {"stage": label, "status": "started"}
                  try:
@@ -275,22 +397,28 @@ index 9d2cd46a..ef95364a 100644
                          result = original(*args, **kwargs)
 +                        if isinstance(parallel, VideoTileDecoder):
 +                            item['tile_devices'] = [device.index for device in parallel.replicas]
++                            item['tile_batch_limit'] = parallel.batch_tiles
++                            item['scheduled_tiles'] = parallel.scheduled_tiles
++                            item['decoder_batches'] = parallel.decoder_batches
                      item["status"] = "completed"
                      return result
                  except BaseException as error:
 diff --git a/python/infinilm/multimodal/ninetoothed_vae_encoder.py b/python/infinilm/multimodal/ninetoothed_vae_encoder.py
-index 1af06c24..ce37d058 100644
+index 1af06c24..f3b5a078 100644
 --- a/python/infinilm/multimodal/ninetoothed_vae_encoder.py
 +++ b/python/infinilm/multimodal/ninetoothed_vae_encoder.py
-@@ -8,6 +8,7 @@ from collections import Counter
+@@ -8,8 +8,10 @@ from collections import Counter
  import functools
  import math
  import os
 +from threading import Lock
  
  import ninetoothed as nt
++from ninetoothed.naming import stable_tensor_names
  import torch
-@@ -23,6 +24,7 @@ from infiniop.ops.vae_support.ninetoothed.support import (
+ from torch.utils._python_dispatch import TorchDispatchMode
+ 
+@@ -23,6 +25,7 @@ from infiniop.ops.vae_support.ninetoothed.support import (
  
  _DTYPES = {torch.float32: nt.float32, torch.bfloat16: nt.bfloat16,
             torch.float16: nt.float16}
@@ -298,39 +426,41 @@ index 1af06c24..ce37d058 100644
  
  
  @functools.cache
-@@ -33,12 +35,20 @@ def _prepare_compiler():
+@@ -33,10 +36,19 @@ def _prepare_compiler():
  
  
  @functools.cache
 -def _kernel(premake, *args, **kwargs):
 +def _compile_kernel(premake, *args, **kwargs):
      _prepare_compiler()
-     return nt.make(*premake(*args, **kwargs), num_warps=4, num_stages=1,
-                    max_num_configs=1)
- 
- 
+-    return nt.make(*premake(*args, **kwargs), num_warps=4, num_stages=1,
+-                   max_num_configs=1)
++    with stable_tensor_names():
++        return nt.make(*premake(*args, **kwargs), num_warps=4, num_stages=1,
++                       max_num_configs=1)
++
++
 +@functools.cache
 +def _kernel(premake, *args, **kwargs):
 +    # NineToothed writes the generated entry during construction. Concurrent
 +    # decoder workers share one constructed launcher per signature.
 +    with _compiler_lock:
 +        return _compile_kernel(premake, *args, **kwargs)
-+
-+
+ 
+ 
  def pointwise(input, operation, other=None, *, dtype=None,
-               lower=-float("inf"), upper=float("inf")):
-     dtype = dtype or (torch.result_type(input, other) if other is not None else input.dtype)
 diff --git a/python/infinilm/multimodal/ninetoothed_vae_tiles.py b/python/infinilm/multimodal/ninetoothed_vae_tiles.py
 new file mode 100644
-index 00000000..eeb058a9
+index 00000000..3a06649f
 --- /dev/null
 +++ b/python/infinilm/multimodal/ninetoothed_vae_tiles.py
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,154 @@
 +"""Schedule independent MiniMax-H3 video VAE tiles across local devices."""
 +from concurrent.futures import ThreadPoolExecutor
 +from contextvars import ContextVar
 +import copy
 +import functools
++import os
 +
 +import torch
 +from torch.utils._python_dispatch import _disable_current_modes
@@ -359,7 +489,13 @@ index 00000000..eeb058a9
 +        self.mode = mode
 +        self.device_ids = device_ids
 +        self.replicas = {}
-+        self.pool = ThreadPoolExecutor(max_workers=min(3, len(device_ids) - 1))
++        self.scheduled_tiles = 0
++        self.decoder_batches = 0
++        self.devices = int(os.getenv('SGCUP_VIDEO_VAE_DEVICES', '2'))
++        self.batch_tiles = int(os.getenv('SGCUP_VIDEO_VAE_TILE_BATCH', '4'))
++        if not 1 <= self.devices <= 4 or not 1 <= self.batch_tiles <= 4:
++            raise ValueError('Video VAE device count and tile batch must be between 1 and 4')
++        self.pool = ThreadPoolExecutor(max_workers=max(1, min(self.devices, len(device_ids)) - 1))
 +
 +    def __enter__(self):
 +        self.token = _active_decoder.set(self)
@@ -381,12 +517,12 @@ index 00000000..eeb058a9
 +                   for tensor in (*module.parameters(), *module.buffers())]
 +        # Account for the model copy and temporary decoder activations on each DCU.
 +        weight_bytes = sum(tensor.nbytes for tensor in tensors)
-+        minimum_free = weight_bytes + (2 << 30)
++        minimum_free = weight_bytes + (self.batch_tiles + 1) * (1 << 30)
 +        for index in self.device_ids:
 +            device = torch.device('cuda', index)
 +            if device == primary or torch.cuda.mem_get_info(device)[0] < minimum_free:
 +                continue
-+            if len(self.replicas) >= min(3, tiles - 1):
++            if len(self.replicas) >= min(self.devices - 1, tiles - 1):
 +                break
 +            with _disable_current_modes(), torch.cuda.device(device):
 +                try:
@@ -405,14 +541,25 @@ index 00000000..eeb058a9
 +    def worker(self, device, work, primary, autocast, dtype):
 +        post_quant, decoder = self.replicas[device]
 +        mode = NineToothedVAEVideoMode()
-+        results = []
 +        with torch.cuda.device(device), torch.inference_mode(), torch.autocast('cuda', dtype=dtype, enabled=autocast):
-+            for index, tile in work:
-+                local = tile.to(device)
-+                with mode:
-+                    decoded = decoder(post_quant(local))
-+                results.append((index, decoded.to(primary)))
-+        return results, mode.operations
++            with mode:
++                return self.run_tiles(work, post_quant, decoder, device, primary), mode.operations
++
++    def run_tiles(self, work, post_quant, decoder, device, primary):
++        results = []
++        for start in range(0, len(work), self.batch_tiles):
++            group = work[start:start + self.batch_tiles]
++            # Transfers preserve dtype under the strict dispatcher. Each item
++            # retains its own batch axis throughout attention and normalization.
++            with _disable_current_modes():
++                local = [tile if tile.device == device else tile.to(device) for _, tile in group]
++            packed = local[0] if len(local) == 1 else torch.cat(local, dim=0)
++            decoded = decoder(post_quant(packed))
++            if device != primary:
++                with _disable_current_modes():
++                    decoded = decoded.to(primary)
++            results.extend((index, decoded[i:i + 1]) for i, (index, _) in enumerate(group))
++        return results
 +
 +    def decode_clip(self, model, latent, original):
 +        if latent.device.type != 'cuda' or latent.shape[0] != 1 or not torch.is_inference_mode_enabled():
@@ -424,8 +571,12 @@ index 00000000..eeb058a9
 +        xs, widths, x_overlaps = model._split_tiles(
 +            latent.shape[-1] * ratio, model.tile_sample_min_width, model.tile_sample_min_overlap_width)
 +        count = len(ys) * len(xs)
++        if self.scheduled_tiles == 0 and self.batch_tiles > 1:
++            # The primary must also have room for the grouped activations.
++            if torch.cuda.mem_get_info(latent.device)[0] < (self.batch_tiles + 1) * (1 << 30):
++                self.batch_tiles = 1
 +        devices = self.usable_devices(model, latent.device, count)
-+        if not devices:
++        if not devices and (self.batch_tiles == 1 or count == 1):
 +            return original(model, latent)
 +
 +        tiles = [latent[..., y // ratio:y // ratio + height // ratio,
@@ -434,15 +585,22 @@ index 00000000..eeb058a9
 +        output = [None] * count
 +        workers = len(devices) + 1
 +        indexed_tiles = list(enumerate(tiles))
++        self.scheduled_tiles += count
++        self.decoder_batches += sum(
++            (len(indexed_tiles[rank::workers]) + self.batch_tiles - 1) // self.batch_tiles
++            for rank in range(workers))
 +        autocast = torch.is_autocast_enabled('cuda')
 +        dtype = torch.get_autocast_dtype('cuda')
 +        # Complete upstream producers before peer transfers read the tile views.
-+        torch.cuda.current_stream(latent.device).synchronize()
++        if devices:
++            torch.cuda.current_stream(latent.device).synchronize()
 +        futures = [self.pool.submit(self.worker, device, indexed_tiles[rank::workers],
 +                                    latent.device, autocast, dtype)
 +                   for rank, device in enumerate(devices, 1)]
-+        for index, tile in indexed_tiles[::workers]:
-+            output[index] = model.decoder(model.post_quant_conv(tile))
++        local = self.run_tiles(indexed_tiles[::workers], model.post_quant_conv,
++                               model.decoder, latent.device, latent.device)
++        for index, tile in local:
++            output[index] = tile
 +        for future in futures:
 +            decoded, operations = future.result()
 +            self.mode.operations.update(operations)
@@ -452,10 +610,10 @@ index 00000000..eeb058a9
 +        rows = [output[start:start + len(xs)] for start in range(0, count, len(xs))]
 +        return model._stitch_tiles(rows, y_overlaps, x_overlaps)
 diff --git a/python/infinilm/multimodal/ninetoothed_vae_video.py b/python/infinilm/multimodal/ninetoothed_vae_video.py
-index bf991ef7..8c200860 100644
+index bf991ef7..304e6db8 100644
 --- a/python/infinilm/multimodal/ninetoothed_vae_video.py
 +++ b/python/infinilm/multimodal/ninetoothed_vae_video.py
-@@ -1,16 +1,22 @@
+@@ -1,16 +1,23 @@
  """Experimental strict NineToothed execution for the H3 video VAE decoder."""
  import math
 +import os
@@ -474,11 +632,12 @@ index bf991ef7..8c200860 100644
 +    def __init__(self):
 +        super().__init__()
 +        self.fused_linear = os.getenv('SGCUP_VIDEO_VAE_FUSED_LINEAR', '1') == '1'
++        self.tuned_attention = os.getenv('SGCUP_VIDEO_VAE_ATTENTION_TILES', '1') == '1'
 +
      def __torch_dispatch__(self, func, types, args=(), kwargs=None):
          kwargs = kwargs or {}
          name = str(func)
-@@ -60,6 +66,12 @@ class NineToothedVAEVideoMode(NineToothedVAEEncoderMode):
+@@ -60,6 +67,12 @@ class NineToothedVAEVideoMode(NineToothedVAEEncoderMode):
              if bias is not None and bias.dtype != dtype:
                  bias = pointwise(bias, 0, dtype=dtype)
              flat = x.contiguous().view(-1, weight.shape[1])
@@ -491,3 +650,18 @@ index bf991ef7..8c200860 100644
              accumulator = torch.empty((flat.shape[0], weight.shape[0]),
                                        device=x.device, dtype=torch.float32)
              _kernel(matrix_premake)(flat, weight.t(), accumulator, 2)
+@@ -86,9 +99,13 @@ class NineToothedVAEVideoMode(NineToothedVAEEncoderMode):
+             lengths = torch.full((query.shape[0],), key.shape[-2],
+                                   device=query.device, dtype=torch.int32)
+             unused_mask = torch.empty((1, 1, 1, 1), device=query.device, dtype=query.dtype)
++            query_tile = 32
++            if (self.tuned_attention and not causal and query.shape[-1] == 64
++                    and query.shape[-2] == key.shape[-2] and query.shape[-2] >= 1024):
++                query_tile = 128 if query.shape[-2] >= 1536 else 64
+             _kernel(attention_premake, with_kv_cache=0, emb_dim=query.shape[-1],
+                     is_causal=int(causal), with_attn_mask=0, causal_variant=1,
+-                    dtype=nt.bfloat16, block_size_m=32, block_size_n=32)(
++                    dtype=nt.bfloat16, block_size_m=query_tile, block_size_n=32)(
+                         query, key, value, lengths, unused_mask, int(causal), scale,
+                         output, 0, 1)
+             return output

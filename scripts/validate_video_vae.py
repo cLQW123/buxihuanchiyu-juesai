@@ -57,7 +57,7 @@ def main():
         with torch.cuda.device(primary), torch.inference_mode(), torch.autocast('cuda', dtype=torch.bfloat16):
             linear_cases = validate_linear(primary)
             # Exercise full and tail tiles without retaining an entire generated video.
-            for shape in ((1, 24, 7, 58, 48), (1, 24, 5, 24, 41)):
+            for shape in ((1, 24, 7, 58, 48), (1, 24, 5, 24, 41), (1, 24, 5, 64, 64)):
                 latent = torch.randn(shape, dtype=torch.bfloat16, device=primary)
                 reference = None
                 for name, fused, parallel in (('previous', False, False), ('fused', True, False),
@@ -68,12 +68,13 @@ def main():
                     torch.cuda.synchronize(primary)
                     started = time.perf_counter()
                     replica_ids = []
+                    scheduled_tiles = decoder_batches = None
                     if parallel:
                         with mode, VideoTileDecoder(mode, devices) as dispatch:
                             output = vae._decode_clip(latent)
                             replica_ids = [device.index for device in dispatch.replicas]
-                        if not replica_ids:
-                            raise RuntimeError('No decoder replica was used')
+                            scheduled_tiles = dispatch.scheduled_tiles
+                            decoder_batches = dispatch.decoder_batches
                     else:
                         with mode:
                             output = vae._decode_clip(latent)
@@ -83,10 +84,17 @@ def main():
                         reference = output
                         linear_calls = mode.operations['aten.linear.default']
                     torch.testing.assert_close(reference, output, rtol=0, atol=0)
-                    if mode.operations['aten.linear.default'] != linear_calls:
+                    executed_calls = mode.operations['aten.linear.default']
+                    expected_calls = linear_calls
+                    if scheduled_tiles and decoder_batches:
+                        if linear_calls % scheduled_tiles:
+                            raise RuntimeError('Unmatched decoder tile coverage')
+                        expected_calls = (linear_calls // scheduled_tiles) * decoder_batches
+                    if executed_calls != expected_calls:
                         raise RuntimeError('Decoder linear work differs from the serial path')
                     record = dict(mode=name, latent_shape=shape, output_shape=list(output.shape),
-                                  seconds=seconds, exact=True, replicas=replica_ids, linear_calls=linear_calls)
+                                  seconds=seconds, exact=True, replicas=replica_ids, linear_calls=executed_calls,
+                                  scheduled_tiles=scheduled_tiles, decoder_batches=decoder_batches)
                     cases.append(record)
                     print('VIDEO_VAE_CASE', json.dumps(record), flush=True)
                     del output

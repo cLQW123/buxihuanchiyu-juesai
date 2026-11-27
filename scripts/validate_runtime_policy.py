@@ -21,10 +21,15 @@ def collect_runtime_policy(root, prefix):
     if optimization_mode not in ('0', '1'):
         raise RuntimeError('SGCUP_H3_OPTIMIZATIONS must be 1 (finals) or 0 (preliminary comparison)')
     switches['SGCUP_H3_OPTIMIZATIONS'] = optimization_mode
-    for name in ('SGCUP_VIDEO_VAE_PARALLEL', 'SGCUP_VIDEO_VAE_FUSED_LINEAR'):
+    for name in ('SGCUP_VIDEO_VAE_PARALLEL', 'SGCUP_VIDEO_VAE_FUSED_LINEAR', 'SGCUP_VIDEO_VAE_ATTENTION_TILES'):
         value = os.environ.get(name, '1')
         if value not in ('0', '1'):
             raise RuntimeError(f'{name} must be 0 or 1')
+        switches[name] = value
+    for name, default in (('SGCUP_VIDEO_VAE_DEVICES', '2'), ('SGCUP_VIDEO_VAE_TILE_BATCH', '4')):
+        value = os.environ.get(name, default)
+        if value not in ('1', '2', '3', '4'):
+            raise RuntimeError(f'{name} must be between 1 and 4')
         switches[name] = value
     if os.environ.get('SGCUP_TP_MATMUL_KERNEL_DIR'):
         raise RuntimeError('The disabled optional FP32 path must not retain an external kernel directory')

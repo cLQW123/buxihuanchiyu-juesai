@@ -1,3 +1,41 @@
+diff --git a/src/ninetoothed/generation.py b/src/ninetoothed/generation.py
+index e1e66c36..af1b223b 100644
+--- a/src/ninetoothed/generation.py
++++ b/src/ninetoothed/generation.py
+@@ -9,6 +9,7 @@ import math
+ import os
+ import pathlib
+ import subprocess
++import tempfile
+ import textwrap
+ 
+ import triton
+@@ -83,7 +84,7 @@ class CodeGenerator(ast.NodeTransformer):
+                     dependencies.add(obj.src)
+ 
+             return "\n".join(
+-                f"@triton.jit\n{dependency}" for dependency in dependencies
++                f"@triton.jit\n{dependency}" for dependency in sorted(dependencies)
+             )
+ 
+         self.launch_func_name = f"launch_{kernel_name}"
+@@ -912,8 +913,14 @@ def cache_source(source):
+     cache_file = CACHE_DIR / f"{digest}.py"
+ 
+     if not cache_file.exists():
+-        with open(cache_file, "w", encoding="utf-8") as f:
+-            f.write(source)
++        file = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=CACHE_DIR, delete=False)
++        temporary = pathlib.Path(file.name)
++        try:
++            with file:
++                file.write(source)
++            os.replace(temporary, cache_file)
++        finally:
++            temporary.unlink(missing_ok=True)
+ 
+     return cache_file
+ 
 diff --git a/src/ninetoothed/jit.py b/src/ninetoothed/jit.py
 index 8e2113e7..fcfce9e9 100644
 --- a/src/ninetoothed/jit.py
@@ -41,3 +79,54 @@ index 8e2113e7..fcfce9e9 100644
              module_vars[code_generator.launch_func_name],
              source_file,
          )
+diff --git a/src/ninetoothed/naming.py b/src/ninetoothed/naming.py
+index 4a66cfc9..1a4ba38b 100644
+--- a/src/ninetoothed/naming.py
++++ b/src/ninetoothed/naming.py
+@@ -1,3 +1,6 @@
++from contextlib import contextmanager
++from contextvars import ContextVar
++import itertools
+ import re
+ 
+ 
+@@ -5,6 +8,26 @@ def auto_generate(name):
+     return f"ninetoothed_{name}"
+ 
+ 
++_tensor_names = ContextVar("ninetoothed_tensor_names", default=None)
++
++
++@contextmanager
++def stable_tensor_names():
++    """Give a self-contained tensor arrangement reproducible implicit names."""
++    token = _tensor_names.set(itertools.count())
++    try:
++        yield
++    finally:
++        _tensor_names.reset(token)
++
++
++def tensor_name(instance):
++    sequence = _tensor_names.get()
++    if sequence is None:
++        return auto_generate(f"tensor_{instance}")
++    return auto_generate(f"local_tensor_{next(sequence)}")
++
++
+ def make_constexpr(name):
+     return _add_prefix(name, _CONSTEXPR)
+ 
+diff --git a/src/ninetoothed/tensor.py b/src/ninetoothed/tensor.py
+index 7c4b14f4..d134f11d 100644
+--- a/src/ninetoothed/tensor.py
++++ b/src/ninetoothed/tensor.py
+@@ -47,7 +47,7 @@ class Tensor:
+         if name is not None:
+             self.name = name
+         else:
+-            self.name = naming.auto_generate(f"tensor_{type(self).num_instances}")
++            self.name = naming.tensor_name(type(self).num_instances)
+ 
+         assert ndim is not None or shape is not None, (
+             "Either `ndim` or `shape` must be provided."

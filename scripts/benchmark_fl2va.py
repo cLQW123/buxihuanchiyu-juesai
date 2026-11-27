@@ -150,6 +150,7 @@ def run_case(case, model, directory, record, compare_preliminary):
         if target == 'preliminary':
             env['SGCUP_VIDEO_VAE_PARALLEL'] = '0'
             env['SGCUP_VIDEO_VAE_FUSED_LINEAR'] = '0'
+            env['SGCUP_VIDEO_VAE_ATTENTION_TILES'] = '0'
         env['SGCUP_RUN_EVIDENCE'] = str(target_dir)
         command = [sys.executable, str(ROOT / 'scripts/run.py'), 'fl2va', *fixed,
                    '--gpus', GPU_LIST, '--output', str(video)]

@@ -89,6 +89,20 @@ with torch.inference_mode():
         core.nn.functional.swiglu(storage(up), storage(gate), out=storage(output))
         check('swiglu', output, expected, device)
 
+    # Pack the modalities into private storage, including gaps and uneven lengths.
+    torch.cuda.set_device(0)
+    core.set_device(core.device('cuda', 0))
+    packed = torch.zeros((1, 23, 5376), device='cuda', dtype=torch.bfloat16)
+    expected = packed.clone()
+    for indices in ([0, 4, 15], [1, 2, 6, 8, 11, 16, 18, 22], [3, 7, 17, 20]):
+        index = torch.tensor(indices, device='cuda', dtype=torch.long)
+        source = torch.randn((1, len(indices), 5376), device='cuda', dtype=torch.bfloat16)
+        expected.index_copy_(1, index, source)
+        torch.cuda.synchronize(0)
+        destination = storage(packed)
+        core.index_copy(destination, 1, storage(index), storage(source), out=destination)
+    check('h3-in-place-modality-packing', packed, expected, 0, exact=True)
+
     # Compare both generated AOT variants through the native dispatcher with
     # a tail tile and the packed H3 head layout.
     device = 0
