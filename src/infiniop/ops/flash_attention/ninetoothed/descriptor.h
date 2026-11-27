@@ -12,6 +12,10 @@
 #include "../../../../../build/ninetoothed/flash_attention_bf16_bshd_64_32_contiguous.h"
 #define INFINI_HAS_FL2VA_BSHD_ATTENTION
 #endif
+#if defined(ENABLE_HYGON_API) && __has_include("../../../../../build/ninetoothed/flash_attention_bf16_bshd_128_32_contiguous.h")
+#include "../../../../../build/ninetoothed/flash_attention_bf16_bshd_128_32_contiguous.h"
+#define INFINI_HAS_FL2VA_WIDE_BSHD_ATTENTION
+#endif
 
 #include <cstdlib>
 #include <string_view>
@@ -92,6 +96,14 @@ public:
         if (device_type == INFINI_DEVICE_HYGON && contiguous && std::string_view(contiguous) == "1"
             && use_wide_query_tile
             && bshd(_query_strides) && bshd(_key_strides) && bshd(_value_strides) && bshd(_output_strides)) {
+#ifdef INFINI_HAS_FL2VA_WIDE_BSHD_ATTENTION
+            const char *wide = std::getenv("SGCUP_H3_WIDE_ATTENTION");
+            if (_query_shape[2] >= 8192 && wide && std::string_view(wide) == "1") {
+                return launch_flash_attention_bf16_bshd_128_32_contiguous(stream, query, key, value,
+                        total_kv_length, attn_mask, is_causal, scale, output, with_attn_mask, causal_variant)
+                    ? INFINI_STATUS_NOT_IMPLEMENTED : INFINI_STATUS_SUCCESS;
+            }
+#endif
             return launch_flash_attention_bf16_bshd_64_32_contiguous(stream, query, key, value,
                     total_kv_length, attn_mask, is_causal, scale, output, with_attn_mask, causal_variant)
                 ? INFINI_STATUS_NOT_IMPLEMENTED : INFINI_STATUS_SUCCESS;
