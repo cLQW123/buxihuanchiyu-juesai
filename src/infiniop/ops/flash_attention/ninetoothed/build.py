@@ -17,12 +17,20 @@ def build():
     if os.getenv("INFINICORE_NINETOOTHED_PROFILE") == "fl2va":
         from .flash_attention_scaled import premake
         output_dir = infiniop.ninetoothed.build.BUILD_DIRECTORY_PATH
-        kernel_name = "flash_attention_bf16_bshd_32_32_w2"
+        kernel_name = "flash_attention_bf16_bshd_64_32_contiguous"
         variant = dict(with_kv_cache=0, emb_dim=128, is_causal=0, with_attn_mask=0,
-                       causal_variant=2, dtype=ninetoothed.bfloat16, block_size_m=32, block_size_n=32)
+                       causal_variant=2, dtype=ninetoothed.bfloat16, block_size_m=64, block_size_n=32)
         if not all((output_dir / f"{kernel_name}.{suffix}").is_file() for suffix in ("h", "so")):
-            ninetoothed.make(*premake(**variant), caller="cuda", kernel_name=kernel_name,
-                             output_dir=output_dir, num_warps=2, num_stages=1)
+            profile = os.environ.get("NINETOOTHED_AOT_VARIANT_PROFILE")
+            os.environ["NINETOOTHED_AOT_VARIANT_PROFILE"] = "contiguous"
+            try:
+                ninetoothed.make(*premake(**variant), caller="cuda", kernel_name=kernel_name,
+                                 output_dir=output_dir, num_warps=4, num_stages=1)
+            finally:
+                if profile is None:
+                    os.environ.pop("NINETOOTHED_AOT_VARIANT_PROFILE", None)
+                else:
+                    os.environ["NINETOOTHED_AOT_VARIANT_PROFILE"] = profile
         return infiniop.ninetoothed.build.build(
             premake,
             dict(with_kv_cache=(0,), emb_dim=(64, 72, 128), is_causal=(0, 1),

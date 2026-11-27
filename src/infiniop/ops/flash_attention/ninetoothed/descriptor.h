@@ -8,8 +8,8 @@
 #include "../../../../../build/ninetoothed/flash_attention.h"
 #include "../../../ninetoothed/utils.h"
 
-#if defined(ENABLE_HYGON_API) && __has_include("../../../../../build/ninetoothed/flash_attention_bf16_bshd_32_32_w2.h")
-#include "../../../../../build/ninetoothed/flash_attention_bf16_bshd_32_32_w2.h"
+#if defined(ENABLE_HYGON_API) && __has_include("../../../../../build/ninetoothed/flash_attention_bf16_bshd_64_32_contiguous.h")
+#include "../../../../../build/ninetoothed/flash_attention_bf16_bshd_64_32_contiguous.h"
 #define INFINI_HAS_FL2VA_BSHD_ATTENTION
 #endif
 
@@ -83,14 +83,14 @@ public:
             && !_is_causal && emb_dim_ == 128 && _dtype == INFINI_DTYPE_BF16
             && _query_shape[2] >= 4096 && _query_shape[2] == _key_shape[2];
 #ifdef INFINI_HAS_FL2VA_BSHD_ATTENTION
-        const char *two_warp = std::getenv("SGCUP_H3_TWO_WARP_ATTENTION");
+        const char *contiguous = std::getenv("SGCUP_H3_CONTIGUOUS_ATTENTION");
         const auto bshd = [emb_dim_](const auto &strides) {
             return strides[1] == static_cast<Stride>(emb_dim_) && strides[3] == 1;
         };
-        if (device_type == INFINI_DEVICE_HYGON && two_warp && std::string_view(two_warp) == "1"
-            && use_wide_query_tile && _query_shape[2] >= 16384
+        if (device_type == INFINI_DEVICE_HYGON && contiguous && std::string_view(contiguous) == "1"
+            && use_wide_query_tile
             && bshd(_query_strides) && bshd(_key_strides) && bshd(_value_strides) && bshd(_output_strides)) {
-            return launch_flash_attention_bf16_bshd_32_32_w2(stream, query, key, value,
+            return launch_flash_attention_bf16_bshd_64_32_contiguous(stream, query, key, value,
                     total_kv_length, attn_mask, is_causal, scale, output, with_attn_mask, causal_variant)
                 ? INFINI_STATUS_NOT_IMPLEMENTED : INFINI_STATUS_SUCCESS;
         }
