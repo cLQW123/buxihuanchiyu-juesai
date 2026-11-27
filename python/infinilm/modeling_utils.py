@@ -106,6 +106,8 @@ def load_state_dict(
     dtype=torch.bfloat16,
     preserve_fp32_suffixes: Tuple[str, ...] = (".e_score_correction_bias",),
     preserve_fp32_prefixes: tuple[str, ...] = (),
+    *,
+    allowed_keys: set[str] | None = None,
 ) -> Dict[str, torch.Tensor]:
     """
     Reads a `safetensor` checkpoint file. We load the checkpoint on "cpu" by default.
@@ -128,6 +130,8 @@ def load_state_dict(
             )
 
         for k in f.keys():
+            if allowed_keys is not None and k not in allowed_keys:
+                continue
             tensor = f.get_tensor(k)
             # MoE router correction bias is consumed as FP32 by moe_topk_softmax.
             preserve_fp32 = (
@@ -199,6 +203,8 @@ def load_model_state_dict_by_file(
     model: infinicore.nn.Module,
     model_path: str,
     dtype=infinicore.dtype,
+    *,
+    fl2va_weight_loading: bool = False,
 ) -> Dict[str, infinicore.Tensor]:
     """
     Load the model weights from file.
@@ -225,6 +231,13 @@ def load_model_state_dict_by_file(
     weights_processed = False
 
     remapper = _WEIGHT_REMAPPER.get(model_type)
+    # The conditioner requests a declared subset of the original checkpoint.
+    # Filter only when the checkpoint names already match the native names.
+    allowed_keys = None
+    if fl2va_weight_loading and load_only_model_keys and remapper is None:
+        allowed_keys = model_key_set.copy()
+        if "lm_head.weight" in allowed_keys:
+            allowed_keys.add("model.embed_tokens.weight")
     preserve_fp32_prefixes = (
         (
             "proj_in.",
@@ -250,7 +263,8 @@ def load_model_state_dict_by_file(
             index_data = json.load(f)
         weight_map = index_data.get("weight_map", {})
         unique_filenames = set(weight_map.values())
-        file_list = [os.path.join(model_path, fname) for fname in unique_filenames]
+        filenames = sorted(unique_filenames) if fl2va_weight_loading else unique_filenames
+        file_list = [os.path.join(model_path, fname) for fname in filenames]
     else:
         # Priority 2: If no index file, scan all safetensors files.
         print("No index file found. Scanning all safetensors files...")
@@ -269,6 +283,7 @@ def load_model_state_dict_by_file(
                 dtype=torch_dtype,
                 preserve_fp32_suffixes=preserve_fp32_suffixes,
                 preserve_fp32_prefixes=preserve_fp32_prefixes,
+                allowed_keys=allowed_keys,
             )
 
             # Apply model-specific weight remapping
@@ -304,13 +319,15 @@ def load_model_state_dict_by_file(
             infinicore.sync_device()
             del model_param_infini
             del model_param
-            gc.collect()
+            if not fl2va_weight_loading:
+                gc.collect()
         if not (
             "lm_head.weight" in model_keys
             and "lm_head.weight" not in already_loaded_keys
             and embed_tokens_torch_unscaled is not None
         ):
             embed_tokens_torch_unscaled = None
+        if fl2va_weight_loading or embed_tokens_torch_unscaled is None:
             gc.collect()
 
         model.process_weights_after_loading()

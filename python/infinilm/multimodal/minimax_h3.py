@@ -207,6 +207,7 @@ class MiniMaxH3ConditionEncoder(Qwen3VLForConditionalGeneration):
                 engine,
                 str(self.text_encoder_path),
                 dtype=engine.dtype,
+                fl2va_weight_loading=os.environ.get("SGCUP_FL2VA_WEIGHT_LOAD") == "1",
             )
         return engine
 
@@ -461,6 +462,7 @@ class MiniMaxH3TransformerRunner:
                 engine,
                 str(self.transformer_path),
                 dtype=engine.dtype,
+                fl2va_weight_loading=os.environ.get("SGCUP_FL2VA_WEIGHT_LOAD") == "1",
             )
         return engine
 
