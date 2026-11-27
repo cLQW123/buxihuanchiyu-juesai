@@ -16,6 +16,7 @@ class NineToothedVAEVideoMode(NineToothedVAEEncoderMode):
     def __init__(self):
         super().__init__()
         self.fused_linear = os.getenv('SGCUP_VIDEO_VAE_FUSED_LINEAR', '1') == '1'
+        self.tuned_attention = os.getenv('SGCUP_VIDEO_VAE_ATTENTION_TILES', '1') == '1'
 
     def __torch_dispatch__(self, func, types, args=(), kwargs=None):
         kwargs = kwargs or {}
@@ -98,9 +99,13 @@ class NineToothedVAEVideoMode(NineToothedVAEEncoderMode):
             lengths = torch.full((query.shape[0],), key.shape[-2],
                                   device=query.device, dtype=torch.int32)
             unused_mask = torch.empty((1, 1, 1, 1), device=query.device, dtype=query.dtype)
+            query_tile = 32
+            if (self.tuned_attention and not causal and query.shape[-1] == 64
+                    and query.shape[-2] == key.shape[-2] and query.shape[-2] >= 1024):
+                query_tile = 128 if query.shape[-2] >= 1536 else 64
             _kernel(attention_premake, with_kv_cache=0, emb_dim=query.shape[-1],
                     is_causal=int(causal), with_attn_mask=0, causal_variant=1,
-                    dtype=nt.bfloat16, block_size_m=32, block_size_n=32)(
+                    dtype=nt.bfloat16, block_size_m=query_tile, block_size_n=32)(
                         query, key, value, lengths, unused_mask, int(causal), scale,
                         output, 0, 1)
             return output

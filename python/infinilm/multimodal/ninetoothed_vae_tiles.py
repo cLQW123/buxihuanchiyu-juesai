@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 import copy
 import functools
+import os
 
 import torch
 from torch.utils._python_dispatch import _disable_current_modes
@@ -31,7 +32,13 @@ class VideoTileDecoder:
         self.mode = mode
         self.device_ids = device_ids
         self.replicas = {}
-        self.pool = ThreadPoolExecutor(max_workers=min(3, len(device_ids) - 1))
+        self.scheduled_tiles = 0
+        self.decoder_batches = 0
+        self.devices = int(os.getenv('SGCUP_VIDEO_VAE_DEVICES', '2'))
+        self.batch_tiles = int(os.getenv('SGCUP_VIDEO_VAE_TILE_BATCH', '4'))
+        if not 1 <= self.devices <= 4 or not 1 <= self.batch_tiles <= 4:
+            raise ValueError('Video VAE device count and tile batch must be between 1 and 4')
+        self.pool = ThreadPoolExecutor(max_workers=max(1, min(self.devices, len(device_ids)) - 1))
 
     def __enter__(self):
         self.token = _active_decoder.set(self)
@@ -53,12 +60,12 @@ class VideoTileDecoder:
                    for tensor in (*module.parameters(), *module.buffers())]
         # Account for the model copy and temporary decoder activations on each DCU.
         weight_bytes = sum(tensor.nbytes for tensor in tensors)
-        minimum_free = weight_bytes + (2 << 30)
+        minimum_free = weight_bytes + (self.batch_tiles + 1) * (1 << 30)
         for index in self.device_ids:
             device = torch.device('cuda', index)
             if device == primary or torch.cuda.mem_get_info(device)[0] < minimum_free:
                 continue
-            if len(self.replicas) >= min(3, tiles - 1):
+            if len(self.replicas) >= min(self.devices - 1, tiles - 1):
                 break
             with _disable_current_modes(), torch.cuda.device(device):
                 try:
@@ -77,14 +84,25 @@ class VideoTileDecoder:
     def worker(self, device, work, primary, autocast, dtype):
         post_quant, decoder = self.replicas[device]
         mode = NineToothedVAEVideoMode()
-        results = []
         with torch.cuda.device(device), torch.inference_mode(), torch.autocast('cuda', dtype=dtype, enabled=autocast):
-            for index, tile in work:
-                local = tile.to(device)
-                with mode:
-                    decoded = decoder(post_quant(local))
-                results.append((index, decoded.to(primary)))
-        return results, mode.operations
+            with mode:
+                return self.run_tiles(work, post_quant, decoder, device, primary), mode.operations
+
+    def run_tiles(self, work, post_quant, decoder, device, primary):
+        results = []
+        for start in range(0, len(work), self.batch_tiles):
+            group = work[start:start + self.batch_tiles]
+            # Transfers preserve dtype under the strict dispatcher. Each item
+            # retains its own batch axis throughout attention and normalization.
+            with _disable_current_modes():
+                local = [tile if tile.device == device else tile.to(device) for _, tile in group]
+            packed = local[0] if len(local) == 1 else torch.cat(local, dim=0)
+            decoded = decoder(post_quant(packed))
+            if device != primary:
+                with _disable_current_modes():
+                    decoded = decoded.to(primary)
+            results.extend((index, decoded[i:i + 1]) for i, (index, _) in enumerate(group))
+        return results
 
     def decode_clip(self, model, latent, original):
         if latent.device.type != 'cuda' or latent.shape[0] != 1 or not torch.is_inference_mode_enabled():
@@ -96,8 +114,12 @@ class VideoTileDecoder:
         xs, widths, x_overlaps = model._split_tiles(
             latent.shape[-1] * ratio, model.tile_sample_min_width, model.tile_sample_min_overlap_width)
         count = len(ys) * len(xs)
+        if self.scheduled_tiles == 0 and self.batch_tiles > 1:
+            # The primary must also have room for the grouped activations.
+            if torch.cuda.mem_get_info(latent.device)[0] < (self.batch_tiles + 1) * (1 << 30):
+                self.batch_tiles = 1
         devices = self.usable_devices(model, latent.device, count)
-        if not devices:
+        if not devices and (self.batch_tiles == 1 or count == 1):
             return original(model, latent)
 
         tiles = [latent[..., y // ratio:y // ratio + height // ratio,
@@ -106,15 +128,22 @@ class VideoTileDecoder:
         output = [None] * count
         workers = len(devices) + 1
         indexed_tiles = list(enumerate(tiles))
+        self.scheduled_tiles += count
+        self.decoder_batches += sum(
+            (len(indexed_tiles[rank::workers]) + self.batch_tiles - 1) // self.batch_tiles
+            for rank in range(workers))
         autocast = torch.is_autocast_enabled('cuda')
         dtype = torch.get_autocast_dtype('cuda')
         # Complete upstream producers before peer transfers read the tile views.
-        torch.cuda.current_stream(latent.device).synchronize()
+        if devices:
+            torch.cuda.current_stream(latent.device).synchronize()
         futures = [self.pool.submit(self.worker, device, indexed_tiles[rank::workers],
                                     latent.device, autocast, dtype)
                    for rank, device in enumerate(devices, 1)]
-        for index, tile in indexed_tiles[::workers]:
-            output[index] = model.decoder(model.post_quant_conv(tile))
+        local = self.run_tiles(indexed_tiles[::workers], model.post_quant_conv,
+                               model.decoder, latent.device, latent.device)
+        for index, tile in local:
+            output[index] = tile
         for future in futures:
             decoded, operations = future.result()
             self.mode.operations.update(operations)

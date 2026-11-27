@@ -47,6 +47,9 @@ def install_ninetoothed_vae(video_class, audio_class, evidence_path, *, video_de
                         result = original(*args, **kwargs)
                         if isinstance(parallel, VideoTileDecoder):
                             item['tile_devices'] = [device.index for device in parallel.replicas]
+                            item['tile_batch_limit'] = parallel.batch_tiles
+                            item['scheduled_tiles'] = parallel.scheduled_tiles
+                            item['decoder_batches'] = parallel.decoder_batches
                     item["status"] = "completed"
                     return result
                 except BaseException as error:

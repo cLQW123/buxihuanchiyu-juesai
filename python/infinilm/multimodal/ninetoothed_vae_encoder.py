@@ -11,6 +11,7 @@ import os
 from threading import Lock
 
 import ninetoothed as nt
+from ninetoothed.naming import stable_tensor_names
 import torch
 from torch.utils._python_dispatch import TorchDispatchMode
 
@@ -37,8 +38,9 @@ def _prepare_compiler():
 @functools.cache
 def _compile_kernel(premake, *args, **kwargs):
     _prepare_compiler()
-    return nt.make(*premake(*args, **kwargs), num_warps=4, num_stages=1,
-                   max_num_configs=1)
+    with stable_tensor_names():
+        return nt.make(*premake(*args, **kwargs), num_warps=4, num_stages=1,
+                       max_num_configs=1)
 
 
 @functools.cache

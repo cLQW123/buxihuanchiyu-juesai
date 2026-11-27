@@ -30,7 +30,8 @@ public:
         const infinicore::Tensor &hidden_states,
         const std::shared_ptr<infinicore::nn::RoPE> &rope = nullptr,
         const std::optional<infinicore::Tensor> &position_ids = std::nullopt,
-        const std::optional<infinicore::Tensor> &rotary_cos_sin_cache = std::nullopt) const;
+        const std::optional<infinicore::Tensor> &rotary_cos_sin_cache = std::nullopt,
+        const infinicore::Tensor &attention_lengths = {}) const;
 
     void process_weights_after_loading() override;
     void reset_runtime_state() const override;
@@ -137,7 +138,8 @@ public:
                                const infinicore::Tensor &adaln_indices,
                                const std::shared_ptr<infinicore::nn::RoPE> &rope,
                                const infinicore::Tensor &position_ids,
-                               const std::optional<infinicore::Tensor> &rotary_cos_sin_cache = std::nullopt) const;
+                               const std::optional<infinicore::Tensor> &rotary_cos_sin_cache = std::nullopt,
+                               const infinicore::Tensor &attention_lengths = {}) const;
 
 private:
     size_t hidden_size_;

@@ -34,6 +34,17 @@ namespace {
 
 constexpr size_t H3_MODALITY_COUNT = 3;
 
+infinicore::Tensor flash_lengths(size_t batch, size_t sequence, const infinicore::Device &device) {
+    if (sequence > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
+        throw std::runtime_error("MiniMaxH3Attention: sequence length exceeds int32 range");
+    }
+    std::vector<int32_t> lengths(batch, static_cast<int32_t>(sequence));
+    auto result = infinicore::Tensor::empty({batch}, infinicore::DataType::I32, device);
+    infinicore::context::setDevice(device);
+    infinicore::context::memcpyH2D(result->data(), lengths.data(), lengths.size() * sizeof(int32_t), false);
+    return result;
+}
+
 infinicore::Tensor cast_to(const infinicore::Tensor &input,
                            const infinicore::DataType &dtype) {
     if (input->dtype() == dtype) {
@@ -123,7 +134,8 @@ infinicore::Tensor MiniMaxH3Attention::forward(
     const infinicore::Tensor &hidden_states,
     const std::shared_ptr<infinicore::nn::RoPE> &rope,
     const std::optional<infinicore::Tensor> &position_ids,
-    const std::optional<infinicore::Tensor> &rotary_cos_sin_cache) const {
+    const std::optional<infinicore::Tensor> &rotary_cos_sin_cache,
+    const infinicore::Tensor &attention_lengths) const {
     if (hidden_states->shape().size() != 3) {
         throw std::runtime_error(
             "MiniMaxH3Attention: hidden_states must be [batch, seq, hidden]");
@@ -186,21 +198,13 @@ infinicore::Tensor MiniMaxH3Attention::forward(
     }
     infinicore::Tensor output;
     if (query->device().getType() == infinicore::Device::Type::HYGON) {
-        if (sequence_length > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
-            throw std::runtime_error("MiniMaxH3Attention: sequence length exceeds int32 range");
-        }
-        // The NineToothed FlashAttention interface uses BHSD views and one
-        // valid KV length per batch item. Only host metadata is constructed here.
-        std::vector<int32_t> lengths(batch_size, static_cast<int32_t>(sequence_length));
-        auto total_kv_len = infinicore::Tensor::empty(
-            {batch_size}, infinicore::DataType::I32, query->device());
-        infinicore::context::setDevice(query->device());
-        infinicore::context::memcpyH2D(
-            total_kv_len->data(), lengths.data(), lengths.size() * sizeof(int32_t), false);
-        output = infinicore::op::flash_attention(
+        auto lengths = attention_lengths ? attention_lengths
+                                         : flash_lengths(batch_size, sequence_length, query->device());
+        // Store directly in the layout consumed by the output projection.
+        output = infinicore::Tensor::empty(query->shape(), query->dtype(), query->device());
+        infinicore::op::flash_attention_(output->permute({0, 2, 1, 3}),
             query->permute({0, 2, 1, 3}), key->permute({0, 2, 1, 3}),
-            value->permute({0, 2, 1, 3}), total_kv_len, scale_, false);
-        output = output->permute({0, 2, 1, 3})->contiguous();
+            value->permute({0, 2, 1, 3}), lengths, scale_, false);
     } else {
         output = infinicore::op::mha(query, key, value, std::nullopt, scale_, false);
     }
@@ -352,7 +356,8 @@ infinicore::Tensor MiniMaxH3TransformerBlock::forward(
     const infinicore::Tensor &adaln_indices,
     const std::shared_ptr<infinicore::nn::RoPE> &rope,
     const infinicore::Tensor &position_ids,
-    const std::optional<infinicore::Tensor> &rotary_cos_sin_cache) const {
+    const std::optional<infinicore::Tensor> &rotary_cos_sin_cache,
+    const infinicore::Tensor &attention_lengths) const {
     auto modulation = adaln_proj_->forward(temb)->view(
         {temb->size(0) * H3_MODALITY_COUNT, 6 * hidden_size_});
     const bool fused = adaln::enabled(hidden_states, adaln_indices);
@@ -375,7 +380,7 @@ infinicore::Tensor MiniMaxH3TransformerBlock::forward(
     };
 
     auto normalized = modulate(norm1_->forward(hidden_states), 0);
-    auto attention_output = attn_->forward(normalized, rope, position_ids, rotary_cos_sin_cache);
+    auto attention_output = attn_->forward(normalized, rope, position_ids, rotary_cos_sin_cache, attention_lengths);
     auto output = gated_residual(hidden_states, attention_output, 2);
 
     normalized = modulate(norm2_->forward(output), 3);
@@ -570,12 +575,11 @@ InfinilmModel::Output MiniMaxH3Transformer::forward(const Input &input) const {
 
     auto hidden_states = infinicore::Tensor::zeros(
         {1, sequence_length, hidden_size_}, dtype_, text_embeds->device());
-    hidden_states = infinicore::op::index_copy(
-        hidden_states, 1, input.text_indices.value(), text_embeds);
-    hidden_states = infinicore::op::index_copy(
-        hidden_states, 1, input.video_indices.value(), video_embeds);
-    hidden_states = infinicore::op::index_copy(
-        hidden_states, 1, input.audio_indices.value(), audio_embeds);
+    // This storage is private to the forward. Populate it directly instead of
+    // copying the full packed sequence before each modality's indexed write.
+    infinicore::op::index_copy_(hidden_states, hidden_states, 1, input.text_indices.value(), text_embeds);
+    infinicore::op::index_copy_(hidden_states, hidden_states, 1, input.video_indices.value(), video_embeds);
+    infinicore::op::index_copy_(hidden_states, hidden_states, 1, input.audio_indices.value(), audio_embeds);
 
     auto temb = time_embedder_->forward(input.timestep.value());
     auto timestep_indices = input.timestep_indices.value();
@@ -584,11 +588,15 @@ InfinilmModel::Output MiniMaxH3Transformer::forward(const Input &input) const {
     auto timestep_indices_x3 = infinicore::op::add(timestep_indices_x2, timestep_indices);
     auto adaln_indices = infinicore::op::add(timestep_indices_x3, token_tags);
     auto rope_positions = has_rotary_cache ? position_ids : position_ids->permute({1, 0});
+    infinicore::Tensor attention_lengths;
+    if (!transformer_blocks_.empty() && hidden_states->device().getType() == infinicore::Device::Type::HYGON) {
+        attention_lengths = flash_lengths(1, sequence_length, hidden_states->device());
+    }
 
     for (size_t i = 0; i < transformer_blocks_.size(); ++i) {
         hidden_states = transformer_blocks_[i]->forward(
             hidden_states, temb, adaln_indices, rope_, rope_positions,
-            input.rotary_cos_sin_cache);
+            input.rotary_cos_sin_cache, attention_lengths);
     }
 
     auto normalized = norm_out_->forward(hidden_states, temb, timestep_indices);
