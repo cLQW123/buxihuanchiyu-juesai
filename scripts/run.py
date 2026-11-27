@@ -63,7 +63,8 @@ install_ninetoothed_vae(AutoencoderKLMiniMaxH3, AutoencoderKLMiniMaxH3Audio,
                        fuse_encoder_padding=runtime_policy['switches']['SGCUP_VIDEO_VAE_ENCODER_FUSED_PADDING'] == '1',
                        tune_encoder_conv=runtime_policy['switches']['SGCUP_VIDEO_VAE_ENCODER_CONV_TILING'] == '1',
                        fuse_snake_beta=runtime_policy['switches']['SGCUP_AUDIO_VAE_FUSED_SNAKE'] == '1',
-                       vector_audio_phases=runtime_policy['switches']['SGCUP_AUDIO_VAE_VECTOR_PHASES'] == '1')
+                       vector_audio_phases=runtime_policy['switches']['SGCUP_AUDIO_VAE_VECTOR_PHASES'] == '1',
+                       tune_audio_conv=runtime_policy['switches']['SGCUP_AUDIO_VAE_CONV_TILING'] == '1')
 trim_devices = fl2va_devices if runtime_policy['switches']['SGCUP_TRIM_BEFORE_VIDEO_DECODE'] == '1' else ()
 install_pipeline_arithmetic(evidence/'boundary-calls.json', trim_device_ids=trim_devices)
 

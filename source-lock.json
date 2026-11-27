@@ -4,21 +4,21 @@
     "InfiniCore": {
       "url": "https://github.com/cLQW123/buxihuanchiyu",
       "branch": "finals-infinicore",
-      "commit": "93d8f94f4033635d9601bc460d1e06bb67f414c2",
+      "commit": "10fafb1e9c4aa8321a5803d56fce4fde5f7bbc9a",
       "base_commit": "f32e2fbb2a9b2ca912b5711f4f3836c403196a74",
       "preliminary_commit": "4a89f7f0c20b24e3edf44fc249156341fcf0a1b3"
     },
     "InfiniLM": {
       "url": "https://github.com/cLQW123/buxihuanchiyu",
       "branch": "finals-infinilm",
-      "commit": "45b966fcdc578e74aa05344ee9e321e759ab0d89",
+      "commit": "b3c4c1841dd83f7de3ac6ced60bc7284822b68b1",
       "base_commit": "65deb91f840ebaef752d028fad2f3217ce0950f4",
       "preliminary_commit": "71a34004bf93ed11a6fc3ec060b6543021dbe7aa"
     },
     "ninetoothed": {
       "url": "https://github.com/cLQW123/buxihuanchiyu",
       "branch": "finals-ninetoothed",
-      "commit": "0afb088203daeef7443166c4c3e9b8ee94cb02b9",
+      "commit": "7f700b9dc1e8966b5e77bfcfdb2040b1dd998fb7",
       "base_commit": "daf55c76c8e8b50904b0b84678d9bca93a1c8948",
       "preliminary_commit": "db28777b0e4cba1e76db9c47579879bbf4021c61"
     },
@@ -30,7 +30,7 @@
     }
   },
   "source_manifest": "evidence/source-manifest-finals.json",
-  "source_manifest_sha256": "49fa208183a967d0b5684164227ffab49af5fc16837ddcbe2a0431592cf7e389",
+  "source_manifest_sha256": "3a0131aed19c76ec2965c9042de080d5d767e2531592281f87fde1508f01ad7f",
   "source_manifest_file_count": 6236,
   "source_manifest_scope": "tracked implementation, dependency locks and documentation; source-lock and evidence excluded to avoid recursive hashes"
 }

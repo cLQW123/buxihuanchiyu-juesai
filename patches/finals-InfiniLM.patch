@@ -440,7 +440,7 @@ index 82ab9cb6..5782f33f 100644
  
          return launch
 diff --git a/python/infinilm/multimodal/ninetoothed_vae.py b/python/infinilm/multimodal/ninetoothed_vae.py
-index 9d2cd46a..1e838aa8 100644
+index 9d2cd46a..8fd91090 100644
 --- a/python/infinilm/multimodal/ninetoothed_vae.py
 +++ b/python/infinilm/multimodal/ninetoothed_vae.py
 @@ -1,16 +1,26 @@
@@ -469,7 +469,7 @@ index 9d2cd46a..1e838aa8 100644
 +def install_ninetoothed_vae(video_class, audio_class, evidence_path, *, video_device_ids=(),
 +                           encoder_batch_size=1, encoder_device_ids=(),
 +                           fuse_encoder_padding=False, tune_encoder_conv=False,
-+                           fuse_snake_beta=False, vector_audio_phases=False):
++                           fuse_snake_beta=False, vector_audio_phases=False, tune_audio_conv=False):
      """Wrap neural methods; fail on unsupported compute and retain audit data.
  
      Caller controls dtype/device placement and performs normal model loading.
@@ -491,13 +491,14 @@ index 9d2cd46a..1e838aa8 100644
      for model_class, name, mode_class in (
          (video_class, "encode", NineToothedVAEEncoderMode),
          (video_class, "decode", NineToothedVAEVideoMode),
-@@ -32,12 +53,30 @@ def install_ninetoothed_vae(video_class, audio_class, evidence_path):
+@@ -32,12 +53,31 @@ def install_ninetoothed_vae(video_class, audio_class, evidence_path):
          def wrap(original, label, mode_class):
              @functools.wraps(original)
              def execute(*args, **kwargs):
 -                mode = mode_class()
 +                if mode_class is NineToothedVAEAudioMode:
-+                    mode = mode_class(fuse_snake_beta=fuse_snake_beta, vector_phases=vector_audio_phases)
++                    mode = mode_class(fuse_snake_beta=fuse_snake_beta, vector_phases=vector_audio_phases,
++                                      tune_conv=tune_audio_conv)
 +                elif mode_class is NineToothedVAEEncoderMode:
 +                    mode = mode_class(fuse_encoder_padding=fuse_encoder_padding, tune_encoder_conv=tune_encoder_conv)
 +                else:
@@ -525,7 +526,7 @@ index 9d2cd46a..1e838aa8 100644
                      return result
                  except BaseException as error:
 diff --git a/python/infinilm/multimodal/ninetoothed_vae_audio.py b/python/infinilm/multimodal/ninetoothed_vae_audio.py
-index 40f13c96..34cd2d45 100644
+index 40f13c96..bc61f4bb 100644
 --- a/python/infinilm/multimodal/ninetoothed_vae_audio.py
 +++ b/python/infinilm/multimodal/ninetoothed_vae_audio.py
 @@ -1,11 +1,15 @@
@@ -544,7 +545,7 @@ index 40f13c96..34cd2d45 100644
  from .ninetoothed_vae_encoder import (
      NineToothedVAEEncoderMode,
      _DTYPES,
-@@ -14,7 +18,39 @@ from .ninetoothed_vae_encoder import (
+@@ -14,7 +18,40 @@ from .ninetoothed_vae_encoder import (
  )
  
  
@@ -576,15 +577,16 @@ index 40f13c96..34cd2d45 100644
 +
 +
  class NineToothedVAEAudioMode(NineToothedVAEEncoderMode):
-+    def __init__(self, *, fuse_snake_beta=False, vector_phases=False):
++    def __init__(self, *, fuse_snake_beta=False, vector_phases=False, tune_conv=False):
 +        super().__init__()
 +        self.fuse_snake_beta = fuse_snake_beta
 +        self.vector_phases = vector_phases
++        self.tune_conv = tune_conv
 +
      def __torch_dispatch__(self, func, types, args=(), kwargs=None):
          kwargs = kwargs or {}
          name = str(func)
-@@ -72,6 +108,10 @@ class NineToothedVAEAudioMode(NineToothedVAEEncoderMode):
+@@ -72,6 +109,10 @@ class NineToothedVAEAudioMode(NineToothedVAEEncoderMode):
                  _kernel(depthwise_premake, kernel_size, _DTYPES[dtype],
                          stride=stride, pad_left=padding, pad_right=padding,
                          dilation=dilation, round_before_bias=True)(input, weight, bias, output)
@@ -595,6 +597,33 @@ index 40f13c96..34cd2d45 100644
              else:
                  divisor = math.gcd(stride, dilation)
                  for phase in range(stride):
+@@ -92,6 +133,10 @@ class NineToothedVAEAudioMode(NineToothedVAEEncoderMode):
+                             transpose=True, kernel_last=last,
+                             kernel_period=stride // divisor, round_before_bias=True)(input, weight, bias, target)
+             return output
++        tiles = {}
++        if self.tune_conv and dtype == torch.bfloat16 and output_channels // groups >= 32 and output_length >= 256:
++            tiles = {'block_size_m': 64, 'block_size_n': 64 if output_channels // groups < 128 else 128}
++            self.operations['ninetoothed.conv1d_tuned_tiles'] += 1
+         for group in range(groups):
+             x = input[:, group * (channels // groups):(group + 1) * (channels // groups)]
+             y = output[:, group * (output_channels // groups):(group + 1) * (output_channels // groups)]
+@@ -100,7 +145,7 @@ class NineToothedVAEAudioMode(NineToothedVAEEncoderMode):
+                 w = weight[group * (output_channels // groups):(group + 1) * (output_channels // groups)]
+                 _kernel(conv1d_premake, _DTYPES[dtype], stride=stride,
+                         pad_left=padding, pad_right=padding, dilation=dilation,
+-                        round_before_bias=True)(x, w, b, y, 2)
++                        round_before_bias=True, **tiles)(x, w, b, y, 2)
+                 continue
+             w = weight[group * (channels // groups):(group + 1) * (channels // groups)]
+             divisor = math.gcd(stride, dilation)
+@@ -121,5 +166,5 @@ class NineToothedVAEAudioMode(NineToothedVAEEncoderMode):
+                 _kernel(conv1d_premake, _DTYPES[dtype], stride=1,
+                         pad_left=pad_left, pad_right=pad_right, dilation=step,
+                         transpose=True, kernel_last=last, kernel_period=period,
+-                        round_before_bias=True)(x, w, b, target, 2)
++                        round_before_bias=True, **tiles)(x, w, b, target, 2)
+         return output
 diff --git a/python/infinilm/multimodal/ninetoothed_vae_encoder.py b/python/infinilm/multimodal/ninetoothed_vae_encoder.py
 index 1af06c24..7635b3ed 100644
 --- a/python/infinilm/multimodal/ninetoothed_vae_encoder.py

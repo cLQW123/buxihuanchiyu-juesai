@@ -1,5 +1,6 @@
 """Capture one complete H3 call while running the official FL2VA workload."""
 import argparse
+import ctypes
 import functools
 import json
 from pathlib import Path
@@ -19,6 +20,7 @@ def main():
     generation_arguments = args.generation_arguments
     if args.profile_step < 1 or generation_arguments[:1] != ['fl2va']:
         parser.error('Supply a positive profile step and the official fl2va arguments')
+    annotations = ctypes.CDLL('libroctx64.so')
 
     original = MiniMaxH3TransformerRunner.__call__
     calls = 0
@@ -30,13 +32,18 @@ def main():
         if calls != args.profile_step:
             return original(self, inputs, **kwargs)
         profiler.start()
+        annotations.roctxRangePushA(b'FL2VA H3 hot forward')
         started = time.perf_counter()
+        start_ns = time.time_ns()
         try:
             return original(self, inputs, **kwargs)
         finally:
+            end_ns = time.time_ns()
+            annotations.roctxRangePop()
             profiler.stop()
             print('H3_PROFILE_STEP', json.dumps({'step': calls, 'sequence_length': inputs.position_ids.shape[0],
-                                                 'seconds': time.perf_counter() - started}), flush=True)
+                                                 'seconds': time.perf_counter() - started,
+                                                 'start_wall_ns': start_ns, 'end_wall_ns': end_ns}), flush=True)
 
     MiniMaxH3TransformerRunner.__call__ = traced
     entry = Path(__file__).with_name('run.py').resolve()

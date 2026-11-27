@@ -26,8 +26,9 @@ def collect_runtime_policy(root, prefix):
                           ('SGCUP_VIDEO_VAE_ENCODER_FUSED_PADDING', '0'),
                           ('SGCUP_VIDEO_VAE_ENCODER_CONV_TILING', '0'),
                           ('SGCUP_H3_COMBINED_OUTPUT_COPIES', '0'),
-                          ('SGCUP_H3_TWO_WARP_ATTENTION', '0'),
-                          ('SGCUP_AUDIO_VAE_FUSED_SNAKE', '0'), ('SGCUP_AUDIO_VAE_VECTOR_PHASES', '0')):
+                          ('SGCUP_H3_CONTIGUOUS_ATTENTION', '0'),
+                          ('SGCUP_AUDIO_VAE_FUSED_SNAKE', '0'), ('SGCUP_AUDIO_VAE_VECTOR_PHASES', '0'),
+                          ('SGCUP_AUDIO_VAE_CONV_TILING', '0')):
         value = os.environ.get(name, default)
         if value not in ('0', '1'):
             raise RuntimeError(f'{name} must be 0 or 1')
@@ -60,7 +61,7 @@ def collect_runtime_policy(root, prefix):
                'build/qwen-rms/sgcup_qwen_rms_v140_5120.so')]
     generated = root / 'Projects/InfiniCore/build/ninetoothed'
     for name in ('flash_attention_0_128_0_0_2_INFINI_DTYPE_BF16_64_32.so',
-                 'flash_attention_bf16_bshd_32_32_w2.so'):
+                 'flash_attention_bf16_bshd_64_32_contiguous.so'):
         if not (generated / name).is_file():
             raise RuntimeError(f'Missing the generated H3 attention kernel {name}')
     for operation in ('kv_caching', 'flash_attention', 'swiglu'):

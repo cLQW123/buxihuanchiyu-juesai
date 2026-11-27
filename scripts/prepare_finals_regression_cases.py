@@ -14,10 +14,10 @@ def main():
     cases = [
         {'id': 'astronaut-square', 'first_frame': 'astronaut.png',
          'text': 'The astronaut smiles and slowly turns her head. A quiet room hum is audible.',
-         'seed': 51, 'height': 1024, 'width': 1024, 'num_frames': 52, 'steps': 50},
+         'seed': 51, 'height': 1024, 'width': 1024, 'num_frames': 124, 'steps': 50},
         {'id': 'coffee-landscape', 'first_frame': 'coffee.png',
          'text': 'Steam rises from the cup as the camera slowly moves closer. A café murmurs in the background.',
-         'seed': 52, 'height': 448, 'width': 672, 'num_frames': 84, 'steps': 50},
+         'seed': 52, 'height': 448, 'width': 672, 'num_frames': 141, 'steps': 50},
     ]
     receipts = []
     for case in cases:

@@ -144,20 +144,20 @@ with torch.inference_mode():
     v = torch.randn((1, 16821, 3, 7, 128), device='cuda', dtype=torch.bfloat16)[:, :, 2]
     previous, current = torch.empty_like(q), torch.empty_like(q)
     torch.cuda.synchronize(device)
-    two_warp_mode = os.environ.get('SGCUP_H3_TWO_WARP_ATTENTION')
+    contiguous_mode = os.environ.get('SGCUP_H3_CONTIGUOUS_ATTENTION')
     try:
         os.environ['SGCUP_H3_OPTIMIZATIONS'] = '1'
         for mode, output in (('0', previous), ('1', current)):
-            os.environ['SGCUP_H3_TWO_WARP_ATTENTION'] = mode
+            os.environ['SGCUP_H3_CONTIGUOUS_ATTENTION'] = mode
             core.mha(storage(q), storage(k), storage(v), scale=128 ** -.5,
                      is_causal=False, out=storage(output))
-        check('h3-attention-two-warps-bshd', current, previous, device, exact=True)
+        check('h3-attention-contiguous-bshd', current, previous, device, exact=True)
     finally:
         os.environ['SGCUP_H3_OPTIMIZATIONS'] = optimization_mode
-        if two_warp_mode is None:
-            os.environ.pop('SGCUP_H3_TWO_WARP_ATTENTION', None)
+        if contiguous_mode is None:
+            os.environ.pop('SGCUP_H3_CONTIGUOUS_ATTENTION', None)
         else:
-            os.environ['SGCUP_H3_TWO_WARP_ATTENTION'] = two_warp_mode
+            os.environ['SGCUP_H3_CONTIGUOUS_ATTENTION'] = contiguous_mode
 
 manifest = {'scope': 'rebuilt native dispatch on all eight devices',
             'modules': {name: {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}

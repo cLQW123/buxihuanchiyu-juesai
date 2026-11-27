@@ -20,6 +20,7 @@ def main():
     parser.add_argument('--repeat', type=int, default=1)
     parser.add_argument('--fuse-snake-beta', action='store_true')
     parser.add_argument('--vector-phases', action='store_true')
+    parser.add_argument('--tune-conv', action='store_true')
     parser.add_argument('--compile-from-config', action='store_true',
                         help='Populate compiler caches with freshly initialized parameters for this shape')
     parser.add_argument('--output', required=True, type=Path)
@@ -54,7 +55,8 @@ def main():
     for _ in range(args.repeat):
         torch.cuda.synchronize()
         started = time.perf_counter()
-        mode = NineToothedVAEAudioMode(fuse_snake_beta=args.fuse_snake_beta, vector_phases=args.vector_phases)
+        mode = NineToothedVAEAudioMode(fuse_snake_beta=args.fuse_snake_beta, vector_phases=args.vector_phases,
+                                      tune_conv=args.tune_conv)
         with torch.inference_mode(), torch.autocast('cuda', dtype=torch.bfloat16), mode:
             result = vae.decode(latent).sample
         torch.cuda.synchronize()

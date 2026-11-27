@@ -31,7 +31,7 @@ def presentation_times(frames):
             'decoded_duration_seconds': str(decoded_duration), 'pts_sha256': digest.hexdigest()}
 
 
-def inspect(path, num_frames):
+def inspect(path):
     with av.open(str(path)) as container:
         video = container.streams.video[0]
         metadata = {'width': video.width, 'height': video.height,
@@ -45,7 +45,6 @@ def inspect(path, num_frames):
         metadata['video_timestamps'] = presentation_times(
             (frame, 1 / video.average_rate) for frame in container.decode(video))
         metadata['frames'] = metadata['video_timestamps']['count']
-    assert metadata['frames'] == num_frames, metadata
     assert metadata['audio'], 'The output must contain audio'
     with av.open(str(path)) as container:
         audio = container.streams.audio[0]
@@ -64,10 +63,14 @@ parser.add_argument('--video', type=Path, required=True)
 parser.add_argument('--output', type=Path, required=True)
 parser.add_argument('--num-frames', type=int, default=124)
 args = parser.parse_args()
-reference = inspect(args.reference, args.num_frames)
-actual = inspect(args.video, args.num_frames)
+reference = inspect(args.reference)
+actual = inspect(args.video)
+# Base FL2VA's official VAE aligns requests to 17 * n + 5 frames.
+aligned = 17 * ((args.num_frames - 5 + 16) // 17) + 5
+assert reference['frames'] in (args.num_frames, aligned), reference
 assert actual == reference, {'reference': reference, 'actual': actual}
 receipt = {'reference': reference, 'actual': actual, 'pass': True,
+           'requested_frames': args.num_frames,
            'video_bytes': args.video.stat().st_size,
            'video_sha256': hashlib.sha256(args.video.read_bytes()).hexdigest()}
 args.output.write_text(json.dumps(receipt, indent=2))
