@@ -1,4 +1,5 @@
 """Run the unchanged official FL2VA entry with explicit NineToothed adapters."""
+import argparse
 import ctypes
 import functools
 import faulthandler
@@ -48,7 +49,14 @@ def precision_scope(original):
 for cls in (AutoencoderKLMiniMaxH3,AutoencoderKLMiniMaxH3Audio):
     for name in ('encode','decode'):
         setattr(cls,name,precision_scope(getattr(cls,name)))
-install_ninetoothed_vae(AutoencoderKLMiniMaxH3,AutoencoderKLMiniMaxH3Audio,evidence/'vae-ops.json')
+placement = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+placement.add_argument('--gpus', default='0,1,2,3')
+selected_gpus = placement.parse_known_args()[0].gpus
+video_devices = ()
+if os.environ.get('SGCUP_VIDEO_VAE_PARALLEL', '1') == '1' and sys.argv[1:2] == ['fl2va']:
+    video_devices = tuple(dict.fromkeys(map(int, selected_gpus.split(','))))
+install_ninetoothed_vae(AutoencoderKLMiniMaxH3, AutoencoderKLMiniMaxH3Audio,
+                       evidence/'vae-ops.json', video_device_ids=video_devices)
 install_pipeline_arithmetic(evidence/'boundary-calls.json')
 
 # Host synchronization is part of the submitted path and its measured runtime.
