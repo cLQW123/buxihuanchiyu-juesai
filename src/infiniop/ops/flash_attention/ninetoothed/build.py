@@ -1,3 +1,4 @@
+import concurrent.futures
 import os
 
 import ninetoothed
@@ -6,6 +7,12 @@ import infiniop.ninetoothed.build
 
 from . import flash_attention
 from .flash_attention import CausalVariant
+
+
+def _build_contiguous(premake, variant, kernel_name, output_dir):
+    os.environ["NINETOOTHED_AOT_VARIANT_PROFILE"] = "contiguous"
+    ninetoothed.make(*premake(**variant), caller="cuda", kernel_name=kernel_name,
+                     output_dir=output_dir, num_warps=4, num_stages=1)
 
 
 def build():
@@ -20,7 +27,6 @@ def build():
         kernel_name = "flash_attention_bf16_bshd_64_32_contiguous"
         variant = dict(with_kv_cache=0, emb_dim=128, is_causal=0, with_attn_mask=0,
                        causal_variant=2, dtype=ninetoothed.bfloat16, block_size_m=64, block_size_n=32)
-        # Build the generic variants in child processes before this process initializes the device.
         infiniop.ninetoothed.build.build(
             premake,
             dict(with_kv_cache=(0,), emb_dim=(64, 72, 128), is_causal=(0, 1),
@@ -30,16 +36,9 @@ def build():
             extra_variants=(variant,),
         )
         if not all((output_dir / f"{kernel_name}.{suffix}").is_file() for suffix in ("h", "so")):
-            profile = os.environ.get("NINETOOTHED_AOT_VARIANT_PROFILE")
-            os.environ["NINETOOTHED_AOT_VARIANT_PROFILE"] = "contiguous"
-            try:
-                ninetoothed.make(*premake(**variant), caller="cuda", kernel_name=kernel_name,
-                                 output_dir=output_dir, num_warps=4, num_stages=1)
-            finally:
-                if profile is None:
-                    os.environ.pop("NINETOOTHED_AOT_VARIANT_PROFILE", None)
-                else:
-                    os.environ["NINETOOTHED_AOT_VARIANT_PROFILE"] = profile
+            # The worker for this op may build another op after returning to the outer pool.
+            with concurrent.futures.ProcessPoolExecutor(max_workers=1) as executor:
+                executor.submit(_build_contiguous, premake, variant, kernel_name, output_dir).result()
         return
 
     with_kv_cache_values = (0,)
