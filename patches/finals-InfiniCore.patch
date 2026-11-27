@@ -1,3 +1,62 @@
+diff --git a/python/infinicore/__init__.py b/python/infinicore/__init__.py
+index 089f5372..b735c275 100644
+--- a/python/infinicore/__init__.py
++++ b/python/infinicore/__init__.py
+@@ -19,6 +19,7 @@ from infinicore.context import (
+     start_graph_recording,
+     stop_graph_recording,
+     sync_device,
++    trim_memory,
+     sync_stream,
+ )
+ from infinicore.device import device
+@@ -210,6 +211,7 @@ __all__ = [
+     "get_stream",
+     "set_device",
+     "sync_device",
++    "trim_memory",
+     "sync_stream",
+     "is_graph_recording",
+     "start_graph_recording",
+diff --git a/python/infinicore/context.py b/python/infinicore/context.py
+index 1181738c..54e04d70 100644
+--- a/python/infinicore/context.py
++++ b/python/infinicore/context.py
+@@ -43,6 +43,11 @@ def sync_device():
+     _infinicore.sync_device()
+ 
+ 
++def trim_memory(device):
++    """Wait for the selected InfiniCore stream and release free allocation blocks."""
++    _infinicore.trim_memory(device._underlying)
++
++
+ def get_stream():
+     """Get the current stream.
+ 
+diff --git a/src/infinicore/pybind11/context.hpp b/src/infinicore/pybind11/context.hpp
+index 9c24a322..14f24dcb 100644
+--- a/src/infinicore/pybind11/context.hpp
++++ b/src/infinicore/pybind11/context.hpp
+@@ -24,6 +24,18 @@ inline void bind(py::module &m) {
+     // Synchronization
+     m.def("sync_stream", &syncStream, "Synchronize the current stream");
+     m.def("sync_device", &syncDevice, "Synchronize the current device");
++    m.def("trim_memory", [](Device device) {
++        const auto previous = getDevice();
++        setDevice(device);
++        try {
++            syncStream();
++            trimMemory();
++        } catch (...) {
++            setDevice(previous);
++            throw;
++        }
++        setDevice(previous);
++    }, py::arg("device"), "Wait for the device stream and release unused, unpinned allocation blocks");
+ 
+     // Graph
+     m.def("is_graph_recording", &isGraphRecording, "Check if graph recording is turned on");
 diff --git a/src/infiniop/ninetoothed/build.py b/src/infiniop/ninetoothed/build.py
 index 7c4863e7..afa93a38 100644
 --- a/src/infiniop/ninetoothed/build.py
@@ -22,16 +81,137 @@ index 7c4863e7..afa93a38 100644
              future = executor.submit(
                  _make, premake, combination, caller, op_name, output_dir
              )
+diff --git a/src/infiniop/ops/conv1d/ninetoothed/depthwise_transpose.py b/src/infiniop/ops/conv1d/ninetoothed/depthwise_transpose.py
+new file mode 100644
+index 00000000..b3e77f43
+--- /dev/null
++++ b/src/infiniop/ops/conv1d/ninetoothed/depthwise_transpose.py
+@@ -0,0 +1,53 @@
++"""Compute all phases of depthwise ConvTranspose1D in one NineToothed launch."""
++import functools
++
++import ninetoothed as nt
++from .depthwise import application_bias_bf16
++
++
++def _view(tensor, shape, offsets):
++    tensor._inputs.append([])
++    view = nt.Tensor(shape=shape, dtype=tensor.dtype, source=tensor.source,
++                     target_dims=tensor.target_dims, _offsets=offsets, _outputs=[tensor._inputs[0]])
++    tensor._levels.append([view])
++    return view
++
++
++def arrangement(input, weight, bias, output, *, kernel_size, stride, padding, block_size):
++    # Equal phase lengths let the reduction retain the phase-by-phase tap order.
++    taps = kernel_size // stride
++    windows_shape = (*output.shape, taps)
++
++    def last_tap(position):
++        phase = (position + padding) % stride
++        return kernel_size - stride + phase
++
++    def input_offsets(indices):
++        batch, channel, position, tap = indices
++        return ((batch, channel, (position + padding - last_tap(position)) // stride + tap),)
++
++    def weight_offsets(indices):
++        _, channel, position, tap = indices
++        return ((channel, 0, last_tap(position) - tap * stride),)
++
++    def tile_windows(tensor):
++        tiled = tensor.tile((1, 1, block_size, -1)).squeeze(3)
++        tiled.dtype = tiled.dtype.squeeze((0, 1))
++        return tiled
++
++    windows = tile_windows(_view(input, windows_shape, input_offsets))
++    filters = tile_windows(_view(weight, windows_shape, weight_offsets))
++    affine = bias[None, :, None].expand((output.shape[0], -1, output.shape[2])).tile((1, 1, block_size))
++    affine.dtype = affine.dtype.squeeze((0, 1))
++    result = output.tile((1, 1, block_size))
++    result.dtype = result.dtype.squeeze((0, 1))
++    return windows, filters, affine, result
++
++
++def premake(kernel_size, stride, padding, block_size=64):
++    if stride < 2 or kernel_size < stride or kernel_size % stride or padding < 0:
++        raise ValueError('Depthwise transpose requires equal phase lengths and nonnegative padding')
++    tensors = (nt.Tensor(3, dtype=nt.bfloat16, other=0), nt.Tensor(3, dtype=nt.bfloat16, other=0),
++               nt.Tensor(1, dtype=nt.bfloat16, other=0), nt.Tensor(3, dtype=nt.bfloat16))
++    config = dict(kernel_size=kernel_size, stride=stride, padding=padding, block_size=block_size)
++    return functools.partial(arrangement, **config), application_bias_bf16, tensors
+diff --git a/src/infiniop/ops/conv3d/ninetoothed/conv3d.py b/src/infiniop/ops/conv3d/ninetoothed/conv3d.py
+index 12e4b370..3cc75752 100644
+--- a/src/infiniop/ops/conv3d/ninetoothed/conv3d.py
++++ b/src/infiniop/ops/conv3d/ninetoothed/conv3d.py
+@@ -9,13 +9,19 @@ import functools
+ import ninetoothed as nt
+ import ninetoothed.language as ntl
+ from ntops.kernels import mm
++from infiniop.ops.vae_support.ninetoothed.support import padded_view
+ 
+ 
+ def arrangement(input, weight, bias, output, input_precision, *, stride,
+-                padding, dilation, block_size_m, block_size_n, block_size_k):
++                padding, dilation, block_size_m, block_size_n, block_size_k,
++                spatial_padding=(), spatial_mode='constant', causal_padding=0):
+     matrix = functools.partial(mm.arrangement, block_size_m=block_size_m,
+                                block_size_n=block_size_n, block_size_k=block_size_k)
+-    columns = input.pad(((0, 0), (0, 0), *((p, p) for p in padding)))
++    if spatial_padding:
++        input = padded_view(input, ((0, 0),) * 3 + spatial_padding, spatial_mode)
++    temporal, height, width = padding
++    columns = input.pad(((0, 0), (0, 0), (temporal + causal_padding, temporal),
++                         (height, height), (width, width)))
+     columns = columns.tile((1, *weight.shape[1:]),
+                            strides=(-1, -1, *stride), dilation=(1, 1, *dilation),
+                            floor_mode=True)
+@@ -58,14 +64,20 @@ def application_bias_f16(input, weight, bias, output, input_precision):
+ 
+ def premake(stride=(1, 1, 1), padding=(0, 0, 0), dilation=(1, 1, 1),
+             dtype=None, block_size_m=16, block_size_n=16, block_size_k=32,
+-            round_before_bias=False):
++            round_before_bias=False, *, spatial_padding=(), spatial_mode='constant', causal_padding=0):
+     if len(stride) != 3 or len(padding) != 3 or len(dilation) != 3:
+         raise ValueError("Conv3D geometry requires three spatial dimensions")
+     if any(x <= 0 for x in (*stride, *dilation)) or any(x < 0 for x in padding):
+         raise ValueError("Invalid Conv3D stride, padding, or dilation")
++    if (causal_padding < 0 or spatial_mode not in ('constant', 'reflect', 'replicate')
++            or (spatial_padding and (len(spatial_padding) != 2
++                                     or any(len(side) != 2 or min(side) < 0 for side in spatial_padding)))):
++        raise ValueError("Invalid Conv3D causal or spatial padding")
+     arrange = functools.partial(arrangement, stride=stride, padding=padding,
+                                 dilation=dilation, block_size_m=block_size_m,
+-                                block_size_n=block_size_n, block_size_k=block_size_k)
++                                block_size_n=block_size_n, block_size_k=block_size_k,
++                                spatial_padding=spatial_padding, spatial_mode=spatial_mode,
++                                causal_padding=causal_padding)
+     tensors = (nt.Tensor(5, dtype=dtype, other=0),
+                nt.Tensor(5, dtype=dtype, other=0),
+                nt.Tensor(1, dtype=dtype, other=0),
 diff --git a/src/infiniop/ops/flash_attention/ninetoothed/build.py b/src/infiniop/ops/flash_attention/ninetoothed/build.py
-index ea3075c3..c25099be 100644
+index ea3075c3..384a7f37 100644
 --- a/src/infiniop/ops/flash_attention/ninetoothed/build.py
 +++ b/src/infiniop/ops/flash_attention/ninetoothed/build.py
-@@ -22,7 +22,10 @@ def build():
+@@ -16,13 +16,23 @@ def build():
+ 
+     if os.getenv("INFINICORE_NINETOOTHED_PROFILE") == "fl2va":
+         from .flash_attention_scaled import premake
++        output_dir = infiniop.ninetoothed.build.BUILD_DIRECTORY_PATH
++        kernel_name = "flash_attention_bf16_bshd_32_32_w2"
++        variant = dict(with_kv_cache=0, emb_dim=128, is_causal=0, with_attn_mask=0,
++                       causal_variant=2, dtype=ninetoothed.bfloat16, block_size_m=32, block_size_n=32)
++        if not all((output_dir / f"{kernel_name}.{suffix}").is_file() for suffix in ("h", "so")):
++            ninetoothed.make(*premake(**variant), caller="cuda", kernel_name=kernel_name,
++                             output_dir=output_dir, num_warps=2, num_stages=1)
+         return infiniop.ninetoothed.build.build(
+             premake,
+             dict(with_kv_cache=(0,), emb_dim=(64, 72, 128), is_causal=(0, 1),
                   with_attn_mask=(0,), causal_variant=(2,),
                   dtype=(ninetoothed.bfloat16,), block_size_m=(32,), block_size_n=(32,)),
              caller="cuda", op_name="flash_attention",
 -            output_dir=infiniop.ninetoothed.build.BUILD_DIRECTORY_PATH)
-+            output_dir=infiniop.ninetoothed.build.BUILD_DIRECTORY_PATH,
++            output_dir=output_dir,
 +            extra_variants=(dict(with_kv_cache=0, emb_dim=128, is_causal=0,
 +                                 with_attn_mask=0, causal_variant=2,
 +                                 dtype=ninetoothed.bfloat16, block_size_m=64, block_size_n=32),))
@@ -39,20 +219,25 @@ index ea3075c3..c25099be 100644
      with_kv_cache_values = (0,)
      emb_dim_values = (16, 32, 64, 128, 256)
 diff --git a/src/infiniop/ops/flash_attention/ninetoothed/descriptor.h b/src/infiniop/ops/flash_attention/ninetoothed/descriptor.h
-index 313c32b3..1aeed2ed 100644
+index 313c32b3..30d1071d 100644
 --- a/src/infiniop/ops/flash_attention/ninetoothed/descriptor.h
 +++ b/src/infiniop/ops/flash_attention/ninetoothed/descriptor.h
-@@ -8,6 +8,9 @@
+@@ -8,6 +8,14 @@
  #include "../../../../../build/ninetoothed/flash_attention.h"
  #include "../../../ninetoothed/utils.h"
  
++#if defined(ENABLE_HYGON_API) && __has_include("../../../../../build/ninetoothed/flash_attention_bf16_bshd_32_32_w2.h")
++#include "../../../../../build/ninetoothed/flash_attention_bf16_bshd_32_32_w2.h"
++#define INFINI_HAS_FL2VA_BSHD_ATTENTION
++#endif
++
 +#include <cstdlib>
 +#include <string_view>
 +
  namespace op::flash_attention::ninetoothed {
  
  class Descriptor final : public InfiniopDescriptor {
-@@ -70,7 +73,11 @@ public:
+@@ -70,7 +78,24 @@ public:
          const auto causal_variant_{2};
          const auto dtype_{_dtype};
  
@@ -61,10 +246,30 @@ index 313c32b3..1aeed2ed 100644
 +        const bool use_wide_query_tile = mode && std::string_view(mode) == "1"
 +            && !_is_causal && emb_dim_ == 128 && _dtype == INFINI_DTYPE_BF16
 +            && _query_shape[2] >= 4096 && _query_shape[2] == _key_shape[2];
++#ifdef INFINI_HAS_FL2VA_BSHD_ATTENTION
++        const char *two_warp = std::getenv("SGCUP_H3_TWO_WARP_ATTENTION");
++        const auto bshd = [emb_dim_](const auto &strides) {
++            return strides[1] == static_cast<Stride>(emb_dim_) && strides[3] == 1;
++        };
++        if (device_type == INFINI_DEVICE_HYGON && two_warp && std::string_view(two_warp) == "1"
++            && use_wide_query_tile && _query_shape[2] >= 16384
++            && bshd(_query_strides) && bshd(_key_strides) && bshd(_value_strides) && bshd(_output_strides)) {
++            return launch_flash_attention_bf16_bshd_32_32_w2(stream, query, key, value,
++                    total_kv_length, attn_mask, is_causal, scale, output, with_attn_mask, causal_variant)
++                ? INFINI_STATUS_NOT_IMPLEMENTED : INFINI_STATUS_SUCCESS;
++        }
++#endif
 +        const auto block_size_m_{use_wide_query_tile ? 64 : 32};
          constexpr auto block_size_n_{32};
  
          if (launch_flash_attention(stream,
+@@ -144,4 +169,6 @@ private:
+ 
+ } // namespace op::flash_attention::ninetoothed
+ 
++#undef INFINI_HAS_FL2VA_BSHD_ATTENTION
++
+ #endif // __FLASH_ATTENTION_DESCRIPTOR_H__
 diff --git a/src/infiniop/ops/matmul/ninetoothed/vae_linear.py b/src/infiniop/ops/matmul/ninetoothed/vae_linear.py
 new file mode 100644
 index 00000000..34a65fbb
@@ -153,3 +358,65 @@ index 00000000..10e0b4d5
 +        return arrange_residual, apply_residual, (output, x, update, indices, table)
 +    scale = nt.Tensor(2, dtype=nt.bfloat16, other=0)
 +    return arrange_adaln, apply_adaln, (output, x, indices, table, scale)
+diff --git a/src/infiniop/ops/vae_support/ninetoothed/snake_beta.py b/src/infiniop/ops/vae_support/ninetoothed/snake_beta.py
+new file mode 100644
+index 00000000..463a4eca
+--- /dev/null
++++ b/src/infiniop/ops/vae_support/ninetoothed/snake_beta.py
+@@ -0,0 +1,32 @@
++"""NineToothed BF16 SnakeBeta with the original intermediate rounding."""
++import functools
++
++import ninetoothed as nt
++import ninetoothed.language as ntl
++from ntops.kernels.element_wise import arrangement
++
++
++def parameters(alpha, beta, frequency, inverse_gain):
++    frequency = ntl.exp(ntl.cast(alpha, ntl.float32))
++    gain = ntl.cast(ntl.exp(ntl.cast(beta, ntl.float32)), ntl.bfloat16)
++    gain = ntl.cast(ntl.cast(gain, ntl.float32) + 1.0e-9, ntl.bfloat16)
++    inverse_gain = 1.0 / ntl.cast(gain, ntl.float32)
++
++
++def activation(x, frequency, inverse_gain, output):
++    phase = ntl.cast(ntl.cast(x, ntl.float32) * ntl.cast(frequency, ntl.float32), ntl.bfloat16)
++    sine = ntl.cast(ntl.sin(ntl.cast(phase, ntl.float32)), ntl.bfloat16)
++    sine_f32 = ntl.cast(sine, ntl.float32)
++    squared = ntl.cast(sine_f32 * sine_f32, ntl.bfloat16)
++    delta = ntl.cast(ntl.cast(inverse_gain, ntl.float32) * ntl.cast(squared, ntl.float32), ntl.bfloat16)
++    output = ntl.cast(x, ntl.float32) + ntl.cast(delta, ntl.float32)
++
++
++def premake_parameters():
++    tensors = tuple(nt.Tensor(1, dtype=nt.bfloat16) for _ in range(4))
++    return functools.partial(arrangement, block_size=512), parameters, tensors
++
++
++def premake_activation():
++    tensors = tuple(nt.Tensor(3, dtype=nt.bfloat16) for _ in range(4))
++    return functools.partial(arrangement, block_size=512), activation, tensors
+diff --git a/src/infiniop/ops/vae_support/ninetoothed/support.py b/src/infiniop/ops/vae_support/ninetoothed/support.py
+index d8ac33e1..fadcf9ee 100644
+--- a/src/infiniop/ops/vae_support/ninetoothed/support.py
++++ b/src/infiniop/ops/vae_support/ninetoothed/support.py
+@@ -25,7 +25,7 @@ def premake_pointwise(ndim,operation,input_dtype=None,other_dtype=None,output_dt
+  if not 0<=operation<=13:raise ValueError('Unknown VAE pointwise operation')
+  tensors=(nt.Tensor(ndim,dtype=input_dtype),nt.Tensor(ndim,dtype=other_dtype),nt.Tensor(ndim,dtype=output_dtype),nt.Tensor(0,constexpr=True,value=operation),nt.Tensor(0,constexpr=True,value=lower),nt.Tensor(0,constexpr=True,value=upper))
+  return functools.partial(elementwise,block_size=512),pointwise,tensors
+-def padding_arrangement(input,output,*,padding,mode):
++def padded_view(input,padding,mode):
+  if mode=='constant':padded=input.pad(padding)
+  else:
+   input._inputs.append([])
+@@ -40,7 +40,9 @@ def padding_arrangement(input,output,*,padding,mode):
+    return (tuple(mapped),)
+   padded=nt.Tensor(shape=tuple(size+sum(p) for size,p in zip(input.shape,padding)),dtype=input.dtype,source=input.source,target_dims=input.target_dims,_offsets=offsets,_outputs=[input._inputs[0]])
+   input._levels.append([padded])
+- return elementwise(padded,output,block_size=512)
++ return padded
++def padding_arrangement(input,output,*,padding,mode):
++ return elementwise(padded_view(input,padding,mode),output,block_size=512)
+ def copy_application(input,output):output=input
+ def premake_padding(ndim,padding,mode,dtype):
+  if mode not in ('constant','reflect','replicate') or len(padding)!=ndim:raise ValueError('Unsupported padding')

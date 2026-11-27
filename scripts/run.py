@@ -53,11 +53,19 @@ placement = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
 placement.add_argument('--gpus', default='0,1,2,3')
 selected_gpus = placement.parse_known_args()[0].gpus
 video_devices = ()
-if os.environ.get('SGCUP_VIDEO_VAE_PARALLEL', '1') == '1' and sys.argv[1:2] == ['fl2va']:
-    video_devices = tuple(dict.fromkeys(map(int, selected_gpus.split(','))))
+fl2va_devices = tuple(dict.fromkeys(map(int, selected_gpus.split(',')))) if sys.argv[1:2] == ['fl2va'] else ()
+if runtime_policy['switches']['SGCUP_VIDEO_VAE_PARALLEL'] == '1':
+    video_devices = fl2va_devices
 install_ninetoothed_vae(AutoencoderKLMiniMaxH3, AutoencoderKLMiniMaxH3Audio,
-                       evidence/'vae-ops.json', video_device_ids=video_devices)
-install_pipeline_arithmetic(evidence/'boundary-calls.json')
+                       evidence/'vae-ops.json', video_device_ids=video_devices,
+                       encoder_batch_size=int(runtime_policy['switches']['SGCUP_VIDEO_VAE_ENCODER_TILE_BATCH']),
+                       encoder_device_ids=fl2va_devices[:int(runtime_policy['switches']['SGCUP_VIDEO_VAE_ENCODER_DEVICES'])],
+                       fuse_encoder_padding=runtime_policy['switches']['SGCUP_VIDEO_VAE_ENCODER_FUSED_PADDING'] == '1',
+                       tune_encoder_conv=runtime_policy['switches']['SGCUP_VIDEO_VAE_ENCODER_CONV_TILING'] == '1',
+                       fuse_snake_beta=runtime_policy['switches']['SGCUP_AUDIO_VAE_FUSED_SNAKE'] == '1',
+                       vector_audio_phases=runtime_policy['switches']['SGCUP_AUDIO_VAE_VECTOR_PHASES'] == '1')
+trim_devices = fl2va_devices if runtime_policy['switches']['SGCUP_TRIM_BEFORE_VIDEO_DECODE'] == '1' else ()
+install_pipeline_arithmetic(evidence/'boundary-calls.json', trim_device_ids=trim_devices)
 
 entry=root/'Projects/InfiniLM/examples/minimax_h3.py'
 expected='ca54a18a73a7d760d644ca4eb2c3b20678f88dfdbcfa26a62dcd3de617b31af4'

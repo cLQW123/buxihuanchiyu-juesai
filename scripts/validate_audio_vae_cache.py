@@ -9,7 +9,7 @@ import ninetoothed as nt
 import torch
 import triton
 from diffusers import AutoencoderKLMiniMaxH3Audio
-from infinilm.multimodal.ninetoothed_vae_audio import NineToothedVAEAudioMode
+from infinilm.multimodal.ninetoothed_vae_audio import NineToothedVAEAudioMode, install_audio_activation_dispatch
 
 
 def main():
@@ -17,20 +17,32 @@ def main():
     parser.add_argument('--model-path', required=True, type=Path)
     parser.add_argument('--allocate-symbols', type=int, default=0)
     parser.add_argument('--latent-length', type=int, default=207)
+    parser.add_argument('--repeat', type=int, default=1)
+    parser.add_argument('--fuse-snake-beta', action='store_true')
+    parser.add_argument('--vector-phases', action='store_true')
+    parser.add_argument('--compile-from-config', action='store_true',
+                        help='Populate compiler caches with freshly initialized parameters for this shape')
     parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args()
-    if args.allocate_symbols < 0 or args.latent_length < 1:
-        parser.error('The symbol count must be nonnegative and the latent length positive')
+    if args.allocate_symbols < 0 or args.latent_length < 1 or args.repeat < 1:
+        parser.error('The symbol count must be nonnegative. The latent length and repeat count must be positive')
 
     # Other code may construct NineToothed expressions before audio decoding.
     for _ in range(args.allocate_symbols):
         nt.Tensor(1)
-    vae = AutoencoderKLMiniMaxH3Audio.from_pretrained(args.model_path / 'audio_vae',
-                                                    dtype=torch.bfloat16, local_files_only=True)
+    if args.compile_from_config:
+        config = AutoencoderKLMiniMaxH3Audio.load_config(args.model_path / 'audio_vae', local_files_only=True)
+        vae = AutoencoderKLMiniMaxH3Audio.from_config(config)
+    else:
+        vae = AutoencoderKLMiniMaxH3Audio.from_pretrained(args.model_path / 'audio_vae',
+                                                        dtype=torch.bfloat16, local_files_only=True)
     vae.to(device='cuda', dtype=torch.bfloat16).eval().requires_grad_(False)
     torch.manual_seed(42)
     latent = torch.randn((2, vae.config.latent_channels, args.latent_length),
                          device='cuda', dtype=torch.bfloat16)
+    if args.fuse_snake_beta:
+        from diffusers.models.autoencoders.autoencoder_kl_minimax_h3_audio import MiniMaxH3AudioSnakeBeta
+        install_audio_activation_dispatch(MiniMaxH3AudioSnakeBeta)
 
     cache = {'hits': 0, 'misses': 0}
 
@@ -38,15 +50,23 @@ def main():
         cache['hits' if cache_hit else 'misses'] += 1
 
     triton.knobs.compilation.listener = observe
-    torch.cuda.synchronize()
-    started = time.perf_counter()
-    with torch.inference_mode(), torch.autocast('cuda', dtype=torch.bfloat16), NineToothedVAEAudioMode() as mode:
-        result = vae.decode(latent).sample
-    torch.cuda.synchronize()
+    durations = []
+    for _ in range(args.repeat):
+        torch.cuda.synchronize()
+        started = time.perf_counter()
+        mode = NineToothedVAEAudioMode(fuse_snake_beta=args.fuse_snake_beta, vector_phases=args.vector_phases)
+        with torch.inference_mode(), torch.autocast('cuda', dtype=torch.bfloat16), mode:
+            result = vae.decode(latent).sample
+        torch.cuda.synchronize()
+        durations.append(time.perf_counter() - started)
     record = {'shape': list(result.shape), 'latent_shape': list(latent.shape),
-              'decode_seconds': time.perf_counter() - started, 'compiler': cache,
+              'decode_seconds': durations[-1], 'compiler': cache,
               'symbols_allocated_first': args.allocate_symbols, 'op_counts': dict(mode.operations),
-              'output_sha256': hashlib.sha256(result.cpu().contiguous().view(torch.uint8).numpy()).hexdigest()}
+              'compile_from_config': args.compile_from_config}
+    if args.repeat > 1:
+        record['decode_passes_seconds'] = durations
+    if not args.compile_from_config:
+        record['output_sha256'] = hashlib.sha256(result.cpu().contiguous().view(torch.uint8).numpy()).hexdigest()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(record, indent=2) + '\n')
     print('AUDIO_CACHE', json.dumps(record), flush=True)

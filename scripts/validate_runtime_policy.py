@@ -21,12 +21,20 @@ def collect_runtime_policy(root, prefix):
     if optimization_mode not in ('0', '1'):
         raise RuntimeError('SGCUP_H3_OPTIMIZATIONS must be 1 (finals) or 0 (preliminary comparison)')
     switches['SGCUP_H3_OPTIMIZATIONS'] = optimization_mode
-    for name in ('SGCUP_VIDEO_VAE_PARALLEL', 'SGCUP_VIDEO_VAE_FUSED_LINEAR', 'SGCUP_VIDEO_VAE_ATTENTION_TILES'):
-        value = os.environ.get(name, '1')
+    for name, default in (('SGCUP_VIDEO_VAE_PARALLEL', '1'), ('SGCUP_VIDEO_VAE_FUSED_LINEAR', '1'),
+                          ('SGCUP_VIDEO_VAE_ATTENTION_TILES', '1'), ('SGCUP_TRIM_BEFORE_VIDEO_DECODE', '0'),
+                          ('SGCUP_VIDEO_VAE_ENCODER_FUSED_PADDING', '0'),
+                          ('SGCUP_VIDEO_VAE_ENCODER_CONV_TILING', '0'),
+                          ('SGCUP_H3_COMBINED_OUTPUT_COPIES', '0'),
+                          ('SGCUP_H3_TWO_WARP_ATTENTION', '0'),
+                          ('SGCUP_AUDIO_VAE_FUSED_SNAKE', '0'), ('SGCUP_AUDIO_VAE_VECTOR_PHASES', '0')):
+        value = os.environ.get(name, default)
         if value not in ('0', '1'):
             raise RuntimeError(f'{name} must be 0 or 1')
         switches[name] = value
-    for name, default in (('SGCUP_VIDEO_VAE_DEVICES', '2'), ('SGCUP_VIDEO_VAE_TILE_BATCH', '4')):
+    for name, default in (('SGCUP_VIDEO_VAE_DEVICES', '2'), ('SGCUP_VIDEO_VAE_TILE_BATCH', '4'),
+                          ('SGCUP_VIDEO_VAE_ENCODER_DEVICES', '1'),
+                          ('SGCUP_VIDEO_VAE_ENCODER_TILE_BATCH', '1')):
         value = os.environ.get(name, default)
         if value not in ('1', '2', '3', '4'):
             raise RuntimeError(f'{name} must be between 1 and 4')
@@ -51,9 +59,10 @@ def collect_runtime_policy(root, prefix):
                'build/qwen-rms/sgcup_qwen_rms_v140_128.so',
                'build/qwen-rms/sgcup_qwen_rms_v140_5120.so')]
     generated = root / 'Projects/InfiniCore/build/ninetoothed'
-    tuned_attention = generated / 'flash_attention_0_128_0_0_2_INFINI_DTYPE_BF16_64_32.so'
-    if not tuned_attention.is_file():
-        raise RuntimeError('Missing the generated 64 × 32 H3 attention kernel')
+    for name in ('flash_attention_0_128_0_0_2_INFINI_DTYPE_BF16_64_32.so',
+                 'flash_attention_bf16_bshd_32_32_w2.so'):
+        if not (generated / name).is_file():
+            raise RuntimeError(f'Missing the generated H3 attention kernel {name}')
     for operation in ('kv_caching', 'flash_attention', 'swiglu'):
         kernels = sorted(generated.glob(operation + '_*.so'))
         if not kernels:

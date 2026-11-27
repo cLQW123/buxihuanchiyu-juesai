@@ -151,6 +151,15 @@ def run_case(case, model, directory, record, compare_preliminary):
             env['SGCUP_VIDEO_VAE_PARALLEL'] = '0'
             env['SGCUP_VIDEO_VAE_FUSED_LINEAR'] = '0'
             env['SGCUP_VIDEO_VAE_ATTENTION_TILES'] = '0'
+            env['SGCUP_VIDEO_VAE_ENCODER_TILE_BATCH'] = '1'
+            env['SGCUP_VIDEO_VAE_ENCODER_DEVICES'] = '1'
+            env['SGCUP_VIDEO_VAE_ENCODER_FUSED_PADDING'] = '0'
+            env['SGCUP_VIDEO_VAE_ENCODER_CONV_TILING'] = '0'
+            env['SGCUP_TRIM_BEFORE_VIDEO_DECODE'] = '0'
+            env['SGCUP_AUDIO_VAE_FUSED_SNAKE'] = '0'
+            env['SGCUP_AUDIO_VAE_VECTOR_PHASES'] = '0'
+            env['SGCUP_H3_COMBINED_OUTPUT_COPIES'] = '0'
+            env['SGCUP_H3_TWO_WARP_ATTENTION'] = '0'
         env['SGCUP_RUN_EVIDENCE'] = str(target_dir)
         command = [sys.executable, str(ROOT / 'scripts/run.py'), 'fl2va', *fixed,
                    '--gpus', GPU_LIST, '--output', str(video)]

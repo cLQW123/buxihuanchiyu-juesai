@@ -47,6 +47,23 @@ def check(name, actual, expected, device, *, exact=False):
 
 
 with torch.inference_mode():
+    for device in (0, 7):
+        torch.cuda.set_device(device)
+        target = core.device('cuda', device)
+        core.set_device(target)
+        live = core.ones((8192,), dtype=core.float32, device=target)
+        scratch = core.empty((32 * 1024 * 1024,), dtype=core.float32, device=target)
+        del scratch
+        before = torch.cuda.mem_get_info(device)[0]
+        core.trim_memory(target)
+        after = torch.cuda.mem_get_info(device)[0]
+        if after - before < 128 * 1024 * 1024:
+            raise RuntimeError(f'Device {device} did not release the unused scratch allocation')
+        actual = torch.empty(8192, device=device)
+        storage(actual).copy_(live)
+        check('trim-preserves-live-tensors', actual, torch.ones_like(actual), device, exact=True)
+        print('NATIVE_ALLOCATOR_TRIM', json.dumps({'device': device, 'freed_bytes': after - before}), flush=True)
+
     for device in range(8):
         torch.cuda.set_device(device)
         core.set_device(core.device('cuda', device))
@@ -121,6 +138,26 @@ with torch.inference_mode():
         check('h3-attention-query-tile64', wide, narrow, device, exact=True)
     finally:
         os.environ['SGCUP_H3_OPTIMIZATIONS'] = optimization_mode
+
+    # Q and K have contiguous BSHD storage. V is a view into packed QKV.
+    q, k = (torch.randn((1, 16821, 7, 128), device='cuda', dtype=torch.bfloat16) for _ in range(2))
+    v = torch.randn((1, 16821, 3, 7, 128), device='cuda', dtype=torch.bfloat16)[:, :, 2]
+    previous, current = torch.empty_like(q), torch.empty_like(q)
+    torch.cuda.synchronize(device)
+    two_warp_mode = os.environ.get('SGCUP_H3_TWO_WARP_ATTENTION')
+    try:
+        os.environ['SGCUP_H3_OPTIMIZATIONS'] = '1'
+        for mode, output in (('0', previous), ('1', current)):
+            os.environ['SGCUP_H3_TWO_WARP_ATTENTION'] = mode
+            core.mha(storage(q), storage(k), storage(v), scale=128 ** -.5,
+                     is_causal=False, out=storage(output))
+        check('h3-attention-two-warps-bshd', current, previous, device, exact=True)
+    finally:
+        os.environ['SGCUP_H3_OPTIMIZATIONS'] = optimization_mode
+        if two_warp_mode is None:
+            os.environ.pop('SGCUP_H3_TWO_WARP_ATTENTION', None)
+        else:
+            os.environ['SGCUP_H3_TWO_WARP_ATTENTION'] = two_warp_mode
 
 manifest = {'scope': 'rebuilt native dispatch on all eight devices',
             'modules': {name: {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}

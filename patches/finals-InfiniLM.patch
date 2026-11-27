@@ -296,6 +296,92 @@ index aeb3f5d7..666b6843 100644
  
  private:
      size_t hidden_size_;
+diff --git a/python/infinilm/multimodal/minimax_h3.py b/python/infinilm/multimodal/minimax_h3.py
+index 876d11f6..38827efb 100644
+--- a/python/infinilm/multimodal/minimax_h3.py
++++ b/python/infinilm/multimodal/minimax_h3.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ import itertools
++import os
+ from dataclasses import dataclass, fields
+ from pathlib import Path
+ from types import SimpleNamespace
+@@ -456,6 +457,19 @@ class MiniMaxH3TransformerRunner:
+         _synchronize_torch_cuda()
+         return output
+ 
++    @staticmethod
++    def _copy_predictions(video, audio, device):
++        outputs = tuple(torch.empty(tuple(tensor.shape), device=device,
++                                    dtype=infinicore.utils.to_torch_dtype(tensor.dtype))
++                        for tensor in (video, audio))
++        # Torch can reuse storage on its current stream. Finish that stream before
++        # sending the two copies to the native stream, then wait for both together.
++        torch.cuda.current_stream(device).synchronize()
++        for destination, source in zip(outputs, (video, audio)):
++            infinicore.from_torch(destination).copy_(source)
++        infinicore.sync_stream()
++        return outputs
++
+     def __call__(
+         self,
+         inputs: MiniMaxH3TransformerInputs,
+@@ -486,8 +500,11 @@ class MiniMaxH3TransformerRunner:
+         audio = output["hidden_states"]
+         if return_torch:
+             torch_device = inputs.video_hidden_states.device
+-            video = self._to_torch(video, torch_device)
+-            audio = self._to_torch(audio, torch_device)
++            if torch_device.type == 'cuda' and os.getenv('SGCUP_H3_COMBINED_OUTPUT_COPIES', '0') == '1':
++                video, audio = self._copy_predictions(video, audio, torch_device)
++            else:
++                video = self._to_torch(video, torch_device)
++                audio = self._to_torch(audio, torch_device)
+         return MiniMaxH3TransformerOutput(sample=video, audio_sample=audio)
+ 
+ 
+diff --git a/python/infinilm/multimodal/ninetoothed_pipeline.py b/python/infinilm/multimodal/ninetoothed_pipeline.py
+index 9095f691..324a22b3 100644
+--- a/python/infinilm/multimodal/ninetoothed_pipeline.py
++++ b/python/infinilm/multimodal/ninetoothed_pipeline.py
+@@ -8,7 +8,9 @@ import hashlib
+ import inspect
+ import json
+ from pathlib import Path
++import time
+ 
++import infinicore
+ import torch
+ 
+ from . import ninetoothed_pipeline_arithmetic as arithmetic
+@@ -19,7 +21,7 @@ from .ninetoothed_initializers import rotary_init, kaiser_sinc_filter1d
+ from infiniop.ops.vae_support.ninetoothed.grid import premake as premake_grid
+ 
+ 
+-def install_pipeline_arithmetic(evidence_path):
++def install_pipeline_arithmetic(evidence_path, *, trim_device_ids=()):
+     from diffusers.modular_pipelines.minimax_h3 import encoders, decoders, before_denoise
+     from diffusers.models.autoencoders import autoencoder_kl_minimax_h3 as video_vae
+     from diffusers.models.autoencoders import autoencoder_kl_minimax_h3_audio as audio_vae
+@@ -82,6 +84,16 @@ def install_pipeline_arithmetic(evidence_path):
+         if block.output_type not in ("pil", "np", "pt"):
+             raise ValueError("Video output_type must be 'pil', 'np' or 'pt'")
+         device = components._execution_device
++        if trim_device_ids:
++            started = time.perf_counter()
++            before = {index: torch.cuda.mem_get_info(index)[0] for index in trim_device_ids}
++            for index in trim_device_ids:
++                with torch.cuda.device(index):
++                    infinicore.trim_memory(infinicore.device('cuda', index))
++            after = {index: torch.cuda.mem_get_info(index)[0] for index in trim_device_ids}
++            receipt = {'free_before_bytes': before, 'free_after_bytes': after,
++                       'seconds': time.perf_counter() - started}
++            evidence.with_name('decoder-memory-trim.json').write_text(json.dumps(receipt, indent=2))
+         mean = torch.tensor(components.vae.config.latents_mean, device=device).view(1, -1, 1, 1, 1)
+         std = torch.tensor(components.vae.config.latents_std, device=device).view(1, -1, 1, 1, 1)
+         latent = arithmetic.denormalize_latents(block.latents, mean, std)
 diff --git a/python/infinilm/multimodal/ninetoothed_trace.py b/python/infinilm/multimodal/ninetoothed_trace.py
 index 82ab9cb6..5782f33f 100644
 --- a/python/infinilm/multimodal/ninetoothed_trace.py
@@ -354,38 +440,68 @@ index 82ab9cb6..5782f33f 100644
  
          return launch
 diff --git a/python/infinilm/multimodal/ninetoothed_vae.py b/python/infinilm/multimodal/ninetoothed_vae.py
-index 9d2cd46a..98866659 100644
+index 9d2cd46a..1e838aa8 100644
 --- a/python/infinilm/multimodal/ninetoothed_vae.py
 +++ b/python/infinilm/multimodal/ninetoothed_vae.py
-@@ -1,5 +1,6 @@
+@@ -1,16 +1,26 @@
  """Install strict NineToothed VAE execution without changing evaluator code."""
  from collections import Counter
 +from contextlib import nullcontext
  import functools
  import json
  from pathlib import Path
-@@ -8,9 +9,10 @@ import time
- from .ninetoothed_vae_encoder import NineToothedVAEEncoderMode
+ import time
+ 
+-from .ninetoothed_vae_encoder import NineToothedVAEEncoderMode
++from .ninetoothed_vae_encoder import NineToothedVAEEncoderMode, install_encoder_padding_dispatch
  from .ninetoothed_vae_video import NineToothedVAEVideoMode
- from .ninetoothed_vae_audio import NineToothedVAEAudioMode
-+from .ninetoothed_vae_tiles import VideoTileDecoder, install_tile_dispatch
+-from .ninetoothed_vae_audio import NineToothedVAEAudioMode
++from .ninetoothed_vae_audio import NineToothedVAEAudioMode, install_audio_activation_dispatch
++from .ninetoothed_vae_tiles import (
++    VideoTileDecoder,
++    encoder_tile_batches,
++    install_encoder_tile_dispatch,
++    install_tile_dispatch,
++)
  
  
 -def install_ninetoothed_vae(video_class, audio_class, evidence_path):
-+def install_ninetoothed_vae(video_class, audio_class, evidence_path, *, video_device_ids=()):
++def install_ninetoothed_vae(video_class, audio_class, evidence_path, *, video_device_ids=(),
++                           encoder_batch_size=1, encoder_device_ids=(),
++                           fuse_encoder_padding=False, tune_encoder_conv=False,
++                           fuse_snake_beta=False, vector_audio_phases=False):
      """Wrap neural methods; fail on unsupported compute and retain audit data.
  
      Caller controls dtype/device placement and performs normal model loading.
-@@ -21,6 +23,8 @@ def install_ninetoothed_vae(video_class, audio_class, evidence_path):
+@@ -21,6 +31,17 @@ def install_ninetoothed_vae(video_class, audio_class, evidence_path):
      counters = Counter()
      stages = []
      methods = []
++    batch_encoder_tiles = encoder_batch_size > 1 or len(encoder_device_ids) > 1
++    if batch_encoder_tiles:
++        install_encoder_tile_dispatch(video_class)
++    if fuse_encoder_padding:
++        from diffusers.models.autoencoders.autoencoder_kl_minimax_h3 import MiniMaxH3VideoCausalConv3d
++        install_encoder_padding_dispatch(MiniMaxH3VideoCausalConv3d)
++    if fuse_snake_beta:
++        from diffusers.models.autoencoders.autoencoder_kl_minimax_h3_audio import MiniMaxH3AudioSnakeBeta
++        install_audio_activation_dispatch(MiniMaxH3AudioSnakeBeta)
 +    if len(video_device_ids) > 1:
 +        install_tile_dispatch(video_class)
      for model_class, name, mode_class in (
          (video_class, "encode", NineToothedVAEEncoderMode),
          (video_class, "decode", NineToothedVAEVideoMode),
-@@ -36,8 +40,16 @@ def install_ninetoothed_vae(video_class, audio_class, evidence_path):
+@@ -32,12 +53,30 @@ def install_ninetoothed_vae(video_class, audio_class, evidence_path):
+         def wrap(original, label, mode_class):
+             @functools.wraps(original)
+             def execute(*args, **kwargs):
+-                mode = mode_class()
++                if mode_class is NineToothedVAEAudioMode:
++                    mode = mode_class(fuse_snake_beta=fuse_snake_beta, vector_phases=vector_audio_phases)
++                elif mode_class is NineToothedVAEEncoderMode:
++                    mode = mode_class(fuse_encoder_padding=fuse_encoder_padding, tune_encoder_conv=tune_encoder_conv)
++                else:
++                    mode = mode_class()
                  started = time.perf_counter()
                  item = {"stage": label, "status": "started"}
                  try:
@@ -393,7 +509,12 @@ index 9d2cd46a..98866659 100644
 +                    parallel = (VideoTileDecoder(mode, video_device_ids)
 +                                if mode_class is NineToothedVAEVideoMode and len(video_device_ids) > 1
 +                                else nullcontext())
-+                    with mode, parallel:
++                    encoding = (encoder_tile_batches(encoder_batch_size, item, encoder_device_ids)
++                                if mode_class is NineToothedVAEEncoderMode and batch_encoder_tiles
++                                else nullcontext())
++                    if mode_class is NineToothedVAEEncoderMode:
++                        item.update(scheduled_tiles=0, encoder_batches=0, tile_devices=[])
++                    with mode, parallel, encoding:
                          result = original(*args, **kwargs)
 +                        if isinstance(parallel, VideoTileDecoder):
 +                            item['tile_devices'] = [device.index for device in parallel.replicas]
@@ -403,11 +524,82 @@ index 9d2cd46a..98866659 100644
                      item["status"] = "completed"
                      return result
                  except BaseException as error:
+diff --git a/python/infinilm/multimodal/ninetoothed_vae_audio.py b/python/infinilm/multimodal/ninetoothed_vae_audio.py
+index 40f13c96..34cd2d45 100644
+--- a/python/infinilm/multimodal/ninetoothed_vae_audio.py
++++ b/python/infinilm/multimodal/ninetoothed_vae_audio.py
+@@ -1,11 +1,15 @@
+ """Experimental strict NineToothed dispatch for the H3 audio VAE decoder."""
++import functools
+ import math
+ 
+ import torch
++from torch.utils._python_dispatch import _get_current_dispatch_mode
+ 
+ from infiniop.ops.conv1d.ninetoothed.conv1d import premake as conv1d_premake
+ from infiniop.ops.conv1d.ninetoothed.depthwise import premake as depthwise_premake
++from infiniop.ops.conv1d.ninetoothed.depthwise_transpose import premake as depthwise_transpose_premake
+ from infiniop.ops.vae_support.ninetoothed.support import premake_weight_norm
++from infiniop.ops.vae_support.ninetoothed.snake_beta import premake_activation, premake_parameters
+ from .ninetoothed_vae_encoder import (
+     NineToothedVAEEncoderMode,
+     _DTYPES,
+@@ -14,7 +18,39 @@ from .ninetoothed_vae_encoder import (
+ )
+ 
+ 
++def install_audio_activation_dispatch(activation_class):
++    original = activation_class.forward
++
++    @functools.wraps(original)
++    def forward(module, hidden_states):
++        mode = _get_current_dispatch_mode()
++        alpha, beta = module.alpha, module.beta
++        if (not isinstance(mode, NineToothedVAEAudioMode) or not mode.fuse_snake_beta
++                or not torch.is_inference_mode_enabled()
++                or hidden_states.ndim != 3 or hidden_states.device.type != 'cuda'
++                or hidden_states.dtype != torch.bfloat16
++                or alpha.dtype != hidden_states.dtype or beta.dtype != hidden_states.dtype
++                or alpha.device != hidden_states.device or beta.device != hidden_states.device):
++            return original(module, hidden_states)
++
++        frequency = torch.empty_like(alpha)
++        inverse_gain = torch.empty_like(beta)
++        _kernel(premake_parameters)(alpha, beta, frequency, inverse_gain)
++        output = torch.empty_like(hidden_states)
++        _kernel(premake_activation)(hidden_states, frequency[None, :, None].expand(hidden_states.shape),
++                                    inverse_gain[None, :, None].expand(hidden_states.shape), output)
++        mode.operations['ninetoothed.snake_beta'] += 1
++        return output
++
++    activation_class.forward = forward
++
++
+ class NineToothedVAEAudioMode(NineToothedVAEEncoderMode):
++    def __init__(self, *, fuse_snake_beta=False, vector_phases=False):
++        super().__init__()
++        self.fuse_snake_beta = fuse_snake_beta
++        self.vector_phases = vector_phases
++
+     def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+         kwargs = kwargs or {}
+         name = str(func)
+@@ -72,6 +108,10 @@ class NineToothedVAEAudioMode(NineToothedVAEEncoderMode):
+                 _kernel(depthwise_premake, kernel_size, _DTYPES[dtype],
+                         stride=stride, pad_left=padding, pad_right=padding,
+                         dilation=dilation, round_before_bias=True)(input, weight, bias, output)
++            elif (self.vector_phases and dtype == torch.bfloat16 and dilation == 1
++                  and stride > 1 and kernel_size % stride == 0):
++                _kernel(depthwise_transpose_premake, kernel_size, stride, padding)(input, weight, bias, output)
++                self.operations['ninetoothed.depthwise_transpose_phases'] += 1
+             else:
+                 divisor = math.gcd(stride, dilation)
+                 for phase in range(stride):
 diff --git a/python/infinilm/multimodal/ninetoothed_vae_encoder.py b/python/infinilm/multimodal/ninetoothed_vae_encoder.py
-index 1af06c24..f3b5a078 100644
+index 1af06c24..7635b3ed 100644
 --- a/python/infinilm/multimodal/ninetoothed_vae_encoder.py
 +++ b/python/infinilm/multimodal/ninetoothed_vae_encoder.py
-@@ -8,8 +8,10 @@ from collections import Counter
+@@ -8,10 +8,12 @@ from collections import Counter
  import functools
  import math
  import os
@@ -416,8 +608,11 @@ index 1af06c24..f3b5a078 100644
  import ninetoothed as nt
 +from ninetoothed.naming import stable_tensor_names
  import torch
- from torch.utils._python_dispatch import TorchDispatchMode
+-from torch.utils._python_dispatch import TorchDispatchMode
++from torch.utils._python_dispatch import TorchDispatchMode, _get_current_dispatch_mode
  
+ from infiniop.ops.conv3d.ninetoothed.conv3d import premake as conv3d_premake
+ from infiniop.ops.group_norm.ninetoothed.group_norm import premake as group_norm_premake
 @@ -23,6 +25,7 @@ from infiniop.ops.vae_support.ninetoothed.support import (
  
  _DTYPES = {torch.float32: nt.float32, torch.bfloat16: nt.bfloat16,
@@ -449,26 +644,230 @@ index 1af06c24..f3b5a078 100644
  
  
  def pointwise(input, operation, other=None, *, dtype=None,
+@@ -63,6 +75,43 @@ def pointwise(input, operation, other=None, *, dtype=None,
+     return result.reshape(()) if scalar_result else result
+ 
+ 
++def install_encoder_padding_dispatch(convolution_class):
++    original = convolution_class.forward
++
++    @functools.wraps(original)
++    def forward(module, pixels):
++        mode = _get_current_dispatch_mode()
++        if (not isinstance(mode, NineToothedVAEEncoderMode) or not mode.fuse_encoder_padding
++                or not torch.is_inference_mode_enabled() or pixels.ndim != 5 or pixels.shape[2] != 1
++                or pixels.device.type != 'cuda' or pixels.dtype != torch.bfloat16
++                or pixels.dtype != module.weight.dtype or module.groups != 1
++                or (module.bias is not None and module.bias.dtype != pixels.dtype)
++                or module.spatial_padding_mode not in ('constant', 'reflect', 'replicate')
++                or (module.spatial_padding_mode == 'reflect' and min(pixels.shape[-2:]) <= module.spatial_padding)
++                or not (module.spatial_padding or module.temporal_padding)):
++            return original(module, pixels)
++
++        spatial_padding = ((module.spatial_padding, module.spatial_padding),) * 2 if module.spatial_padding else ()
++        padding = (module.temporal_padding, 2 * module.spatial_padding, 2 * module.spatial_padding)
++        output_spatial = tuple((size + extra - dilation * (kernel - 1) - 1) // stride + 1
++                               for size, extra, dilation, kernel, stride in zip(
++                                   pixels.shape[2:], padding, module.dilation, module.kernel_size, module.stride))
++        output = torch.empty((pixels.shape[0], module.out_channels, *output_spatial),
++                             device=pixels.device, dtype=pixels.dtype)
++        bias = module.bias
++        if bias is None:
++            bias = torch.zeros(module.out_channels, device=pixels.device, dtype=pixels.dtype)
++        _kernel(conv3d_premake, stride=module.stride, dilation=module.dilation,
++                dtype=nt.bfloat16, round_before_bias=True,
++                spatial_padding=spatial_padding, spatial_mode=module.spatial_padding_mode,
++                causal_padding=module.temporal_padding, **mode.conv3d_tile(output))(
++                    pixels, module.weight, bias, output, 2)
++        mode.operations['ninetoothed.conv3d_padded'] += 1
++        return output
++
++    convolution_class.forward = forward
++
++
+ class NineToothedVAEEncoderMode(TorchDispatchMode):
+     """Use only with an encoder until component/model validation has passed."""
+ 
+@@ -82,10 +131,19 @@ class NineToothedVAEEncoderMode(TorchDispatchMode):
+         "aten.tile.default", "aten.meshgrid.indexing",
+     }
+ 
+-    def __init__(self):
++    def __init__(self, *, fuse_encoder_padding=False, tune_encoder_conv=False):
+         super().__init__()
++        self.fuse_encoder_padding = fuse_encoder_padding
++        self.tune_encoder_conv = tune_encoder_conv
+         self.operations = Counter()
+ 
++    def conv3d_tile(self, output):
++        if (self.tune_encoder_conv and output.dtype == torch.bfloat16 and output.size(1) >= 64
++                and output.numel() // output.size(1) >= 256):
++            self.operations['ninetoothed.conv3d_tile64x128'] += 1
++            return {'block_size_m': 64, 'block_size_n': 128}
++        return {}
++
+     def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+         kwargs = kwargs or {}
+         name = str(func)
+@@ -202,6 +260,7 @@ class NineToothedVAEEncoderMode(TorchDispatchMode):
+             if bias is None:
+                 bias = torch.zeros(weight.shape[0], device=x.device, dtype=x.dtype)
+             _kernel(conv3d_premake, stride=stride, padding=padding, dilation=dilation,
+-                    dtype=_DTYPES[x.dtype], round_before_bias=True)(x, weight, bias, output, 2)
++                    dtype=_DTYPES[x.dtype], round_before_bias=True, **self.conv3d_tile(output))(
++                        x, weight, bias, output, 2)
+             return output
+         raise NotImplementedError(f"VAE encoder operation is not ported: {name}")
 diff --git a/python/infinilm/multimodal/ninetoothed_vae_tiles.py b/python/infinilm/multimodal/ninetoothed_vae_tiles.py
 new file mode 100644
-index 00000000..3a06649f
+index 00000000..7621cead
 --- /dev/null
 +++ b/python/infinilm/multimodal/ninetoothed_vae_tiles.py
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,276 @@
 +"""Schedule independent MiniMax-H3 video VAE tiles across local devices."""
 +from concurrent.futures import ThreadPoolExecutor
++from contextlib import contextmanager
 +from contextvars import ContextVar
 +import copy
 +import functools
 +import os
 +
 +import torch
-+from torch.utils._python_dispatch import _disable_current_modes
++from torch.utils._python_dispatch import _disable_current_modes, _get_current_dispatch_mode
 +
++from .ninetoothed_vae_encoder import NineToothedVAEEncoderMode
 +from .ninetoothed_vae_video import NineToothedVAEVideoMode
 +
 +
 +_active_decoder = ContextVar('h3_video_tile_decoder', default=None)
++_active_encoder = ContextVar('h3_video_tile_encoder', default=None)
++
++
++def _module_tensors(modules):
++    return [tensor for module in modules for tensor in (*module.parameters(), *module.buffers())]
++
++
++def _replicate_modules(modules, tensors, device):
++    with _disable_current_modes(), torch.cuda.device(device):
++        memo = {id(tensor): tensor.detach().to(device) for tensor in tensors}
++        for tensor in tensors:
++            if isinstance(tensor, torch.nn.Parameter):
++                memo[id(tensor)] = torch.nn.Parameter(memo[id(tensor)], requires_grad=False)
++        return copy.deepcopy(modules, memo)
++
++
++def _run_encoder_tiles(groups, modules, device, primary, batch_size):
++    encoder, quant_conv = modules
++    results = []
++    batches = 0
++    for group in groups:
++        for start in range(0, len(group), batch_size):
++            indices, tiles = zip(*group[start:start + batch_size])
++            if device != primary:
++                with _disable_current_modes():
++                    tiles = tuple(tile.to(device) for tile in tiles)
++            packed = tiles[0] if len(tiles) == 1 else torch.cat(tiles, dim=0)
++            moments = quant_conv(encoder(packed))
++            if device != primary:
++                with _disable_current_modes():
++                    moments = moments.to(primary)
++            results.extend((position, moments[index:index + 1]) for index, position in enumerate(indices))
++            batches += 1
++    return results, batches
++
++
++def _encode_on_replica(groups, modules, device, primary, batch_size, autocast, dtype, fuse_padding, tune_conv):
++    mode = NineToothedVAEEncoderMode(fuse_encoder_padding=fuse_padding, tune_encoder_conv=tune_conv)
++    with torch.cuda.device(device), torch.inference_mode(), torch.autocast('cuda', dtype=dtype, enabled=autocast), mode:
++        result, batches = _run_encoder_tiles(groups, modules, device, primary, batch_size)
++    return result, batches, mode.operations
++
++
++def install_encoder_tile_dispatch(video_class):
++    original = video_class._encode_clip
++
++    @functools.wraps(original)
++    def encode_clip(model, pixels):
++        active = _active_encoder.get()
++        if (active is None or not model.use_tiling or pixels.device.type != 'cuda'
++                or pixels.shape[0] != 1 or pixels.shape[2] != 1
++                or not torch.is_inference_mode_enabled()):
++            return original(model, pixels)
++
++        batch_size, counters, device_ids = active
++        ys, heights, y_overlaps = model._split_tiles(
++            pixels.shape[-2], model.tile_sample_min_height, model.tile_sample_min_overlap_height)
++        xs, widths, x_overlaps = model._split_tiles(
++            pixels.shape[-1], model.tile_sample_min_width, model.tile_sample_min_overlap_width)
++        count = len(ys) * len(xs)
++        primary = pixels.device
++        activation_headroom = (batch_size + 1) * (1 << 30)
++        if count < 2 or torch.cuda.mem_get_info(primary)[0] < activation_headroom:
++            return original(model, pixels)
++
++        groups = {}
++        for row, (y, height) in enumerate(zip(ys, heights)):
++            for column, (x, width) in enumerate(zip(xs, widths)):
++                tile = pixels[..., y:y + height, x:x + width]
++                groups.setdefault(tile.shape, []).append((row * len(xs) + column, tile))
++        modules = (model.encoder, model.quant_conv)
++        replicas = {}
++        mode = _get_current_dispatch_mode()
++        if len(device_ids) > 1 and primary.index in device_ids:
++            tensors = _module_tensors(modules)
++            minimum = sum(tensor.nbytes for tensor in tensors) + activation_headroom
++            max_replicas = max(map(len, groups.values())) - 1
++            for index in device_ids:
++                if len(replicas) == max_replicas:
++                    break
++                device = torch.device('cuda', index)
++                if device == primary or torch.cuda.mem_get_info(device)[0] < minimum:
++                    continue
++                try:
++                    replicas[device] = _replicate_modules(modules, tensors, device)
++                except torch.OutOfMemoryError:
++                    continue
++
++        # Restore the original row/column ordering before blending overlaps.
++        topology = 1 + len(replicas)
++        assigned = [[group[rank::topology] for group in groups.values()] for rank in range(topology)]
++        if replicas:
++            torch.cuda.current_stream(primary).synchronize()
++            with ThreadPoolExecutor(max_workers=len(replicas)) as pool:
++                futures = [pool.submit(_encode_on_replica, assigned[rank], replica, device, primary, batch_size,
++                                       torch.is_autocast_enabled('cuda'), torch.get_autocast_dtype('cuda'),
++                                       mode.fuse_encoder_padding, mode.tune_encoder_conv)
++                           for rank, (device, replica) in enumerate(replicas.items(), 1)]
++                results, batches = _run_encoder_tiles(assigned[0], modules, primary, primary, batch_size)
++                for future in futures:
++                    tiles, calls, operations = future.result()
++                    results.extend(tiles)
++                    batches += calls
++                    mode.operations.update(operations)
++        else:
++            results, batches = _run_encoder_tiles(assigned[0], modules, primary, primary, batch_size)
++        ordered = [None] * count
++        for index, tile in results:
++            ordered[index] = tile
++        rows = [ordered[start:start + len(xs)] for start in range(0, count, len(xs))]
++        ratio = model.spatial_compression_ratio
++        counters['scheduled_tiles'] += count
++        counters['encoder_batches'] += batches
++        counters['tile_devices'] = [primary.index, *(device.index for device in replicas)]
++        return model._stitch_tiles(rows, [value // ratio for value in y_overlaps],
++                                   [value // ratio for value in x_overlaps])
++
++    video_class._encode_clip = encode_clip
++
++
++@contextmanager
++def encoder_tile_batches(batch_size, counters, device_ids=()):
++    setting = (batch_size, counters, device_ids) if batch_size > 1 or len(device_ids) > 1 else None
++    token = _active_encoder.set(setting)
++    try:
++        yield
++    finally:
++        _active_encoder.reset(token)
 +
 +
 +def install_tile_dispatch(video_class):
@@ -513,8 +912,7 @@ index 00000000..3a06649f
 +            return ()
 +
 +        modules = (model.post_quant_conv, model.decoder)
-+        tensors = [tensor for module in modules
-+                   for tensor in (*module.parameters(), *module.buffers())]
++        tensors = _module_tensors(modules)
 +        # Account for the model copy and temporary decoder activations on each DCU.
 +        weight_bytes = sum(tensor.nbytes for tensor in tensors)
 +        minimum_free = weight_bytes + (self.batch_tiles + 1) * (1 << 30)
@@ -524,18 +922,11 @@ index 00000000..3a06649f
 +                continue
 +            if len(self.replicas) >= min(self.devices - 1, tiles - 1):
 +                break
-+            with _disable_current_modes(), torch.cuda.device(device):
-+                try:
-+                    memo = {id(tensor): tensor.detach().to(device) for tensor in tensors}
-+                    for tensor in tensors:
-+                        if isinstance(tensor, torch.nn.Parameter):
-+                            memo[id(tensor)] = torch.nn.Parameter(memo[id(tensor)], requires_grad=False)
-+                    self.replicas[device] = copy.deepcopy(modules, memo)
-+                except torch.OutOfMemoryError:
-+                    # Keep the original placement usable even when other ranks are full.
-+                    continue
-+                finally:
-+                    memo = None
++            try:
++                self.replicas[device] = _replicate_modules(modules, tensors, device)
++            except torch.OutOfMemoryError:
++                # Keep the original placement usable even when other ranks are full.
++                continue
 +        return tuple(self.replicas)
 +
 +    def worker(self, device, work, primary, autocast, dtype):
