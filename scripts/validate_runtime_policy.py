@@ -27,6 +27,8 @@ def collect_runtime_policy(root, prefix):
                           ('SGCUP_VIDEO_VAE_ENCODER_CONV_TILING', '1'),
                           ('SGCUP_H3_COMBINED_OUTPUT_COPIES', '0'),
                           ('SGCUP_H3_CONTIGUOUS_ATTENTION', '1'),
+                          ('SGCUP_RELEASE_CONDITION_ENCODER', '1'),
+                          ('SGCUP_DEFER_H3_LOAD', '1'),
                           ('SGCUP_AUDIO_VAE_FUSED_SNAKE', '0'), ('SGCUP_AUDIO_VAE_VECTOR_PHASES', '0'),
                           ('SGCUP_AUDIO_VAE_CONV_TILING', '0')):
         value = os.environ.get(name, default)

@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import runpy
 import sys
+import time
 from check_inputs import default_frame_arguments, first_frame_record
 
 from validate_runtime_policy import collect_runtime_policy
@@ -32,6 +33,9 @@ if torch.cuda.device_count()!=8:
 for name in ('libinfinirt.so','libinfiniop.so','libinfinicore_cpp_api.so','mha_ninetoothed.so'):
     ctypes.CDLL(str(prefix/'lib'/name),mode=ctypes.RTLD_GLOBAL)
 from diffusers import AutoencoderKLMiniMaxH3,AutoencoderKLMiniMaxH3Audio
+import infinicore
+from infinilm.multimodal import minimax_h3
+from infinilm.multimodal.minimax_h3 import MiniMaxH3ConditionEncoder
 from infinilm.multimodal.ninetoothed_vae import install_ninetoothed_vae
 from infinilm.multimodal.ninetoothed_pipeline import install_pipeline_arithmetic
 
@@ -56,6 +60,31 @@ placement.add_argument('--gpus', default='0,1,2,3')
 selected_gpus = placement.parse_known_args()[0].gpus
 video_devices = ()
 fl2va_devices = tuple(dict.fromkeys(map(int, selected_gpus.split(',')))) if sys.argv[1:2] == ['fl2va'] else ()
+if fl2va_devices and runtime_policy['switches']['SGCUP_RELEASE_CONDITION_ENCODER'] == '1':
+    original_encode = MiniMaxH3ConditionEncoder.encode
+
+    @functools.wraps(original_encode)
+    def encode_and_release(self, model_inputs):
+        hidden_states = original_encode(self, model_inputs)
+        start = time.perf_counter()
+        before = {device: torch.cuda.mem_get_info(device)[0] for device in fl2va_devices}
+        self.release_engine()
+        for device in fl2va_devices:
+            with torch.cuda.device(device):
+                infinicore.trim_memory(infinicore.device('cuda', device))
+        after = {device: torch.cuda.mem_get_info(device)[0] for device in fl2va_devices}
+        receipt = {'free_before_bytes': before, 'free_after_bytes': after,
+                   'seconds': time.perf_counter() - start}
+        (evidence / 'condition-memory-release.json').write_text(json.dumps(receipt, indent=2))
+        return hidden_states
+
+    MiniMaxH3ConditionEncoder.encode = encode_and_release
+if fl2va_devices and runtime_policy['switches']['SGCUP_DEFER_H3_LOAD'] == '1':
+    class DeferredH3Runner(minimax_h3.MiniMaxH3TransformerRunner):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs, defer_load=True)
+
+    minimax_h3.MiniMaxH3TransformerRunner = DeferredH3Runner
 if runtime_policy['switches']['SGCUP_VIDEO_VAE_PARALLEL'] == '1':
     video_devices = fl2va_devices
 install_ninetoothed_vae(AutoencoderKLMiniMaxH3, AutoencoderKLMiniMaxH3Audio,

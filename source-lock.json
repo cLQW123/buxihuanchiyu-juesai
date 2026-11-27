@@ -11,7 +11,7 @@
     "InfiniLM": {
       "url": "https://github.com/cLQW123/buxihuanchiyu",
       "branch": "finals-infinilm",
-      "commit": "b3c4c1841dd83f7de3ac6ced60bc7284822b68b1",
+      "commit": "39e8e196f4d84c9622b61eaed9440ac8506b198e",
       "base_commit": "65deb91f840ebaef752d028fad2f3217ce0950f4",
       "preliminary_commit": "71a34004bf93ed11a6fc3ec060b6543021dbe7aa"
     },
@@ -30,7 +30,7 @@
     }
   },
   "source_manifest": "evidence/source-manifest-finals.json",
-  "source_manifest_sha256": "022e320409c4c86275c01902e8710eb2845f48e54ce064676726bf111b277a53",
+  "source_manifest_sha256": "fe38734b55396a5a40b171058a7644278661b5ae1276632b6f01c282fb9171b3",
   "source_manifest_file_count": 6237,
   "source_manifest_scope": "tracked implementation, dependency locks and documentation; source-lock and evidence excluded to avoid recursive hashes"
 }

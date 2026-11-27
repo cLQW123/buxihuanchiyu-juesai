@@ -161,6 +161,8 @@ def run_case(case, model, directory, record, compare_preliminary):
             env['SGCUP_AUDIO_VAE_CONV_TILING'] = '0'
             env['SGCUP_H3_COMBINED_OUTPUT_COPIES'] = '0'
             env['SGCUP_H3_CONTIGUOUS_ATTENTION'] = '0'
+            env['SGCUP_RELEASE_CONDITION_ENCODER'] = '0'
+            env['SGCUP_DEFER_H3_LOAD'] = '0'
         env['SGCUP_RUN_EVIDENCE'] = str(target_dir)
         command = [sys.executable, str(ROOT / 'scripts/run.py'), 'fl2va', *fixed,
                    '--gpus', GPU_LIST, '--output', str(video)]
