@@ -42,8 +42,16 @@ class InputMaterials(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 package_offline.package_checkout(root, Path(directory)/'stale.tar')
 
-    def test_fresh_clone_needs_no_report(self):
+    def test_default_first_frame_matches_the_source_export(self):
+        provenance = ROOT/'SOURCE_PROVENANCE.json'
+        excluded = ()
+        if provenance.is_file():
+            excluded = json.loads(provenance.read_text()).get('excluded_main_content', ())
         with patch.dict(os.environ, {}, clear=True):
+            if 'assets/competition-first-frame.png' in excluded:
+                with self.assertRaises(FileNotFoundError):
+                    check_inputs.first_frame_record()
+                return
             record = check_inputs.first_frame_record()
             self.assertTrue(record['bundled_competition_input'])
             self.assertFalse(record['requires_report_or_template'])
@@ -54,9 +62,11 @@ class InputMaterials(unittest.TestCase):
     def test_explicit_image_is_preserved(self):
         with tempfile.TemporaryDirectory() as directory:
             other = Path(directory)/'other.png'
-            other.write_bytes(check_inputs.bundled_first_frame().read_bytes())
+            other.write_bytes(b'local input fixture')
             with patch.dict(os.environ, {'FIRST_FRAME': str(other)}):
                 self.assertEqual(check_inputs.resolve_first_frame(), other.resolve())
+                self.assertEqual(check_inputs.default_frame_arguments(['fl2va']),
+                                 ['fl2va', '--first-frame', str(other.resolve())])
                 explicit = ['fl2va', '--first-frame=another.png']
                 self.assertEqual(check_inputs.default_frame_arguments(explicit), explicit)
 
@@ -66,7 +76,7 @@ class InputMaterials(unittest.TestCase):
             (root/'assets').mkdir()
             (root/'assets/competition-inputs.json').write_bytes((ROOT/'assets/competition-inputs.json').read_bytes())
             (root/'assets/competition-first-frame.png').write_bytes(b'changed')
-            with patch.object(check_inputs, 'ROOT', root), self.assertRaises(RuntimeError):
+            with patch.dict(os.environ, {}, clear=True), patch.object(check_inputs, 'ROOT', root), self.assertRaises(RuntimeError):
                 check_inputs.resolve_first_frame()
 
     def test_model_index_missing_shard_and_lfs_pointer_are_rejected(self):
