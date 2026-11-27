@@ -122,6 +122,7 @@ def main():
     subprocess.run([str(python), '-m', 'pip', 'check'], env=clean, check=True)
     tools = build / 'tools'
     shutil.copytree(args.xmake_root, tools)
+    executable_dirs = (venv / 'bin', tools / 'bin', args.gcc_root / 'bin')
     quote = shlex.quote
     activation = '\n'.join([
         '#!/usr/bin/env bash',
@@ -139,7 +140,8 @@ def main():
         'export HYGON_CUDA_HOME="$DTK_ROOT/cuda/cuda"',
         'export XMAKE_PROGRAM_DIR=' + quote(str(tools / 'share/xmake')),
         'export SGCUP_XMAKE=' + quote(str(tools / 'bin/xmake')),
-        'export PATH=' + quote(str(tools / 'bin') + ':' + str(args.gcc_root / 'bin')) + ':"$PATH"',
+        'export PYTHON=' + quote(str(python)),
+        'export PATH=' + quote(os.pathsep.join(map(str, executable_dirs))) + ':"$PATH"',
         'export CC=' + quote(str(args.gcc_root / 'bin/gcc')),
         'export CXX=' + quote(str(args.gcc_root / 'bin/g++')),
         'export SGCUP_VENDOR_TORCH_LIB=' + quote(str(args.vendor_torch_site / 'torch/lib')),
