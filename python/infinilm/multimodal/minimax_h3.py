@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import itertools
 import os
+import time
 from dataclasses import dataclass, fields
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,7 +12,7 @@ import infinicore
 import torch
 from infinilm.cache import StaticKVCacheConfig
 from infinilm.distributed import DistConfig
-from infinilm.infer_engine import InferEngine
+from infinilm.infer_engine import InferEngine, read_hf_config
 from infinilm.modeling_utils import load_model_state_dict_by_file
 from transformers import AutoConfig, Qwen3VLForConditionalGeneration
 from transformers.modeling_outputs import BaseModelOutputWithPast
@@ -180,11 +181,19 @@ class MiniMaxH3ConditionEncoder(Qwen3VLForConditionalGeneration):
         self.runtime_device = infinicore.device(_runtime_device_type(device), device_id)
         self.torch_device = torch.device("cuda", device_id)
         self._dtype = dtype
-        self.engine = InferEngine(
+        self._distributed_config = distributed_config
+        self._max_cache_len = max_cache_len
+        self._load_weights = load_weights
+        self.engine = self._create_engine()
+        self.model = _MiniMaxH3NativeQwen3VLModel(self)
+        self.lm_head = None
+
+    def _create_engine(self) -> InferEngine:
+        engine = InferEngine(
             str(self.text_encoder_path),
             device=self.runtime_device,
-            distributed_config=distributed_config,
-            cache_config=StaticKVCacheConfig(1, max_cache_len),
+            distributed_config=self._distributed_config,
+            cache_config=StaticKVCacheConfig(1, self._max_cache_len),
             hf_config_overrides={
                 "condition_encoder_mode": True,
                 "condition_encoder_num_hidden_layers": self.num_hidden_layers,
@@ -193,15 +202,19 @@ class MiniMaxH3ConditionEncoder(Qwen3VLForConditionalGeneration):
                 "skip_sampling": True,
             },
         )
-        if load_weights:
+        if self._load_weights:
             load_model_state_dict_by_file(
-                self.engine,
+                engine,
                 str(self.text_encoder_path),
-                dtype=self.engine.dtype,
+                dtype=engine.dtype,
             )
+        return engine
 
-        self.model = _MiniMaxH3NativeQwen3VLModel(self)
-        self.lm_head = None
+    def release_engine(self) -> None:
+        """Release native weights and cache; reload them if a later request encodes again."""
+        if not self._load_weights:
+            raise RuntimeError("Cannot reload conditioner weights supplied by the caller")
+        self.engine = None
 
     @property
     def dtype(self) -> torch.dtype:
@@ -384,6 +397,8 @@ class MiniMaxH3ConditionEncoder(Qwen3VLForConditionalGeneration):
     def encode(self, model_inputs: Mapping[str, Any]) -> torch.Tensor:
         native_inputs = self._prepare_native_inputs(model_inputs)
         input_ids = native_inputs.pop("input_ids")
+        if self.engine is None:
+            self.engine = self._create_engine()
         _synchronize_torch_cuda()
         output = self.engine.forward_raw(input_ids, **native_inputs)
         return MiniMaxH3TransformerRunner._to_torch(output["logits"], self.torch_device)
@@ -408,6 +423,7 @@ class MiniMaxH3TransformerRunner:
         tp_size: int = 1,
         tp_device_ids: Sequence[int] | None = None,
         load_weights: bool = True,
+        defer_load: bool = False,
     ) -> None:
         self.transformer_path = Path(transformer_path)
         if (self.transformer_path / "transformer" / "config.json").is_file():
@@ -426,19 +442,35 @@ class MiniMaxH3TransformerRunner:
             distributed_config = DistConfig(tp_size=tp_size)
 
         self.device = infinicore.device(_runtime_device_type(device), device_id)
-        self.engine = InferEngine(
+        self._distributed_config = distributed_config
+        self._load_weights = load_weights
+        self._engine = None if defer_load else self._create_engine()
+        self.hf_config = (read_hf_config(self.transformer_path) if self._engine is None
+                          else self._engine.hf_config)
+        self.rope_freq_dim = int(self.hf_config.get("rope_freq_dim", 16))
+        self.rope_theta = float(self.hf_config.get("rope_theta", 10000.0))
+
+    def _create_engine(self) -> InferEngine:
+        engine = InferEngine(
             str(self.transformer_path),
             device=self.device,
-            distributed_config=distributed_config,
+            distributed_config=self._distributed_config,
         )
-        self.rope_freq_dim = int(self.engine.hf_config.get("rope_freq_dim", 16))
-        self.rope_theta = float(self.engine.hf_config.get("rope_theta", 10000.0))
-        if load_weights:
+        if self._load_weights:
             load_model_state_dict_by_file(
-                self.engine,
+                engine,
                 str(self.transformer_path),
-                dtype=self.engine.dtype,
+                dtype=engine.dtype,
             )
+        return engine
+
+    @property
+    def engine(self) -> InferEngine:
+        if self._engine is None:
+            started = time.perf_counter()
+            self._engine = self._create_engine()
+            print(f"H3_DEFERRED_LOAD_SECONDS {time.perf_counter() - started:.6f}", flush=True)
+        return self._engine
 
     @staticmethod
     def _to_infinicore(tensor: torch.Tensor) -> infinicore.Tensor:
@@ -520,7 +552,7 @@ class MiniMaxH3DiffusersAdapter(torch.nn.Module):
         super().__init__()
         self.runner = runner
         self._dtype = dtype
-        self.config = SimpleNamespace(**runner.engine.hf_config)
+        self.config = SimpleNamespace(**runner.hf_config)
 
     @property
     def dtype(self) -> torch.dtype:
