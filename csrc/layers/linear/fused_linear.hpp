@@ -54,6 +54,9 @@ public:
     std::tuple<infinicore::Tensor, infinicore::Tensor, infinicore::Tensor>
     forward_split(infinicore::Tensor &input);
 
+    std::tuple<infinicore::Tensor, infinicore::Tensor, infinicore::Tensor>
+    split_output(const infinicore::Tensor &output) const;
+
     bool has_q_bias() const;
     bool has_k_bias() const;
     bool has_v_bias() const;

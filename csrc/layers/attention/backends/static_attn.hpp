@@ -27,13 +27,13 @@ public:
                                infinicore::Tensor &kv_cache,
                                const infinilm::global_state::AttentionMetadata &attn_metadata) const;
 
-    std::tuple<infinicore::Tensor, infinicore::Tensor> do_kv_cache_update(const AttentionLayer &layer,
-                                                                          const infinicore::Tensor key,
-                                                                          const infinicore::Tensor value,
-                                                                          infinicore::Tensor &kv_cache,
-                                                                          const infinicore::Tensor past_sequence_lengths) const;
-
 private:
+    std::tuple<infinicore::Tensor, infinicore::Tensor, size_t> do_kv_cache_update(
+        const infinicore::Tensor key,
+        const infinicore::Tensor value,
+        infinicore::Tensor &kv_cache,
+        const infinicore::Tensor past_sequence_lengths) const;
+
     size_t num_heads_;
     size_t head_size_;
     float scale_;

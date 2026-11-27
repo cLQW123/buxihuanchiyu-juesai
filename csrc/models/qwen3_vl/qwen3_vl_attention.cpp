@@ -1,14 +1,17 @@
 #include "qwen3_vl_attention.hpp"
+#include "qwen3_vl_qkv_ninetoothed.hpp"
 #include "../../layers/normalization/qwen_rms_ninetoothed.hpp"
 
 #include "../../global_state/global_state.hpp"
 #include "../../layers/attention/attention.hpp"
+#include "../../layers/quantization/none_quantization.hpp"
 #include "../../layers/rotary_embedding/rotary_embedding.hpp"
 #include "../../layers/rotary_embedding/rotary_embedding_factory.hpp"
 #include "../../utils.hpp"
 
 #include <cmath>
 #include <stdexcept>
+#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -96,7 +99,18 @@ infinicore::Tensor Qwen3VLAttention::forward_static_(
     auto hidden_mutable = hidden_states;
     const size_t batch_size = hidden_states->size(0);
     const size_t seq_len = hidden_states->size(1);
-    auto [q, k, v] = qkv_proj_->forward_split(hidden_mutable);
+    const char *ninetoothed = std::getenv("SGCUP_QWEN_QKV");
+    const auto &config = global_state::get_infinilm_config();
+    const bool use_ninetoothed = ninetoothed && std::string_view(ninetoothed) == "1"
+        && hidden_states->device().getType() == infinicore::Device::Type::HYGON
+        && hidden_states->dtype() == infinicore::DataType::BF16
+        && config.model_config->get_or<bool>("condition_encoder_mode", false)
+        && !config.pre_transpose
+        && !qkv_proj_->has_bias() && qkv_proj_->alpha() == 1.0f
+        && dynamic_cast<const infinilm::quantization::NoneQuantization *>(qkv_proj_->get_quantization().get());
+    auto [q, k, v] = use_ninetoothed
+        ? qkv_proj_->split_output(ninetoothed_qkv(hidden_states, qkv_proj_->weight()))
+        : qkv_proj_->forward_split(hidden_mutable);
 
     q = infinilm::layers::normalization::qwen_rms(
         q->view({batch_size * seq_len, num_attention_heads_, head_dim_}), q_norm_);

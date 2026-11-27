@@ -56,14 +56,20 @@ infinicore::Tensor StaticAttentionImpl::forward(const AttentionLayer &layer,
     // update static kv cache
     // k_total:  [bs, n_kv_head, max_seq_len, head_dim]
     // v_total : [bs, n_kv_head, max_seq_len, head_dim]
-    auto [k_total, v_total] = do_kv_cache_update(layer, k_permuted, v_permuted, kv_cache, past_sequence_lengths.value());
+    auto [k_total, v_total, written_length] = do_kv_cache_update(
+        k_permuted, v_permuted, kv_cache, past_sequence_lengths.value());
 
     infinicore::Tensor attn_output;
     const char *ninetoothed_flash = std::getenv("INFINILM_HYGON_NINETOOTHED_FLASH");
     if (q_rope->device().getType() == infinicore::Device::Type::HYGON &&
         ninetoothed_flash && std::string(ninetoothed_flash) == "1") {
         // The deployment validates NineToothed support before enabling this path.
-        attn_output = infinicore::op::flash_attention(q_reshaped, k_total, v_total, total_sequence_lengths.value(), scale_, true);
+        // Bound the final tile's loads to initialized cache slots. A zero
+        // attention weight still propagates a NaN from the value operand.
+        auto k_active = k_total->narrow({{2, 0, written_length}});
+        auto v_active = v_total->narrow({{2, 0, written_length}});
+        attn_output = infinicore::op::flash_attention(
+            q_reshaped, k_active, v_active, total_sequence_lengths.value(), scale_, true);
         attn_output = attn_output->permute({0, 2, 1, 3})
                           ->contiguous()
                           ->view({batch_size, seq_len, num_heads_ * value_head_dim}); // [bs, seq_len, n_q_head * value_head_dim]
@@ -105,11 +111,11 @@ infinicore::Tensor StaticAttentionImpl::forward(const AttentionLayer &layer,
     return attn_output;
 }
 
-std::tuple<infinicore::Tensor, infinicore::Tensor> StaticAttentionImpl::do_kv_cache_update(const AttentionLayer &layer,
-                                                                                           const infinicore::Tensor key,
-                                                                                           const infinicore::Tensor value,
-                                                                                           infinicore::Tensor &kv_cache,
-                                                                                           const infinicore::Tensor past_sequence_lengths) const {
+std::tuple<infinicore::Tensor, infinicore::Tensor, size_t> StaticAttentionImpl::do_kv_cache_update(
+    const infinicore::Tensor key,
+    const infinicore::Tensor value,
+    infinicore::Tensor &kv_cache,
+    const infinicore::Tensor past_sequence_lengths) const {
 
     auto batch_size = key->size(0);
     auto update_len = key->size(2);
@@ -119,8 +125,6 @@ std::tuple<infinicore::Tensor, infinicore::Tensor> StaticAttentionImpl::do_kv_ca
 
     size_t max_batch_size = k_cache_layer->size(0);
     size_t max_seq_len = k_cache_layer->size(2);
-    auto device = k_cache_layer->device();
-
     ASSERT_EQ(batch_size, max_batch_size);
 
     size_t cache_pos = reinterpret_cast<int32_t *>(past_sequence_lengths->to(infinicore::Device::cpu())->data())[0];
@@ -133,7 +137,7 @@ std::tuple<infinicore::Tensor, infinicore::Tensor> StaticAttentionImpl::do_kv_ca
     k_cache_update->copy_from(key);
     v_cache_update->copy_from(value);
 
-    return {k_cache_layer, v_cache_layer};
+    return {k_cache_layer, v_cache_layer, result_len};
 }
 
 } // namespace infinilm::layers::attention::backends

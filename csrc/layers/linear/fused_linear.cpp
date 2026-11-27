@@ -61,8 +61,11 @@ QKVParallelLinear::QKVParallelLinear(size_t hidden_size,
 
 std::tuple<infinicore::Tensor, infinicore::Tensor, infinicore::Tensor>
 QKVParallelLinear::forward_split(infinicore::Tensor &input) {
-    auto output = this->forward(input);
+    return split_output(this->forward(input));
+}
 
+std::tuple<infinicore::Tensor, infinicore::Tensor, infinicore::Tensor>
+QKVParallelLinear::split_output(const infinicore::Tensor &output) const {
     auto q_out = output->narrow({{2, 0, q_out_size_}});
     auto k_out = output->narrow({{2, q_out_size_, k_out_size_}});
     auto v_out = output->narrow({{2, q_out_size_ + k_out_size_, v_out_size_}});
