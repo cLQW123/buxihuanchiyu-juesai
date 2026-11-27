@@ -51,7 +51,8 @@ def main():
     vae.to(device=primary, dtype=torch.bfloat16).eval().requires_grad_(False)
     install_tile_dispatch(type(vae))
     torch.manual_seed(42)
-    original = os.environ.get('SGCUP_VIDEO_VAE_FUSED_LINEAR')
+    switches = ('SGCUP_VIDEO_VAE_FUSED_LINEAR', 'SGCUP_VIDEO_VAE_ATTENTION_TILES')
+    original = {name: os.environ.get(name) for name in switches}
     cases = []
     try:
         with torch.cuda.device(primary), torch.inference_mode(), torch.autocast('cuda', dtype=torch.bfloat16):
@@ -64,6 +65,7 @@ def main():
                                               ('parallel', True, True), ('previous', False, False),
                                               ('fused', True, False), ('parallel', True, True)):
                     os.environ['SGCUP_VIDEO_VAE_FUSED_LINEAR'] = str(int(fused))
+                    os.environ['SGCUP_VIDEO_VAE_ATTENTION_TILES'] = str(int(fused))
                     mode = NineToothedVAEVideoMode()
                     torch.cuda.synchronize(primary)
                     started = time.perf_counter()
@@ -99,10 +101,11 @@ def main():
                     print('VIDEO_VAE_CASE', json.dumps(record), flush=True)
                     del output
     finally:
-        if original is None:
-            os.environ.pop('SGCUP_VIDEO_VAE_FUSED_LINEAR', None)
-        else:
-            os.environ['SGCUP_VIDEO_VAE_FUSED_LINEAR'] = original
+        for name, value in original.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps({'linear_cases': linear_cases, 'cases': cases}, indent=2) + '\n')
 
