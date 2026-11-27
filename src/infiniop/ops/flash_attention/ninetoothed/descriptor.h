@@ -56,8 +56,10 @@ public:
                              const void *v,
                              const void *total_kv_len,
                              void *stream) const {
-        uint64_t empty_shape[4];
-        int64_t empty_strides[4];
+        // The generated dispatcher inspects the unused mask descriptor when
+        // selecting a stride variant, even though the kernel never loads it.
+        uint64_t empty_shape[4]{1, 1, 1, 1};
+        int64_t empty_strides[4]{1, 1, 1, 1};
 
         auto query{::ninetoothed::Tensor{q, _query_shape, _query_strides}};
         auto key{::ninetoothed::Tensor{k, _key_shape, _key_strides}};
@@ -65,11 +67,11 @@ public:
         auto total_kv_length{::ninetoothed::Tensor{total_kv_len, _total_kv_shape, _total_kv_strides}};
 
         NineToothedTensor attn_mask{nullptr, empty_shape, empty_strides};
-        NineToothedTensor is_causal;
+        NineToothedTensor is_causal{};
         NineToothedTensor scale{const_cast<double *>(&_scale), nullptr, nullptr};
         auto output{::ninetoothed::Tensor{out, _query_shape, _output_strides}};
-        NineToothedTensor with_attn_mask;
-        NineToothedTensor causal_variant;
+        NineToothedTensor with_attn_mask{};
+        NineToothedTensor causal_variant{};
 
         const auto with_kv_cache_{0};
         const auto emb_dim_{_query_shape[3]};
