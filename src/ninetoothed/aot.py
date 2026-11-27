@@ -85,7 +85,7 @@ def _aot(func, caller, kernel_name, num_warps, num_stages):
         launch_arg_names, tensors, _find_tensor_by_source_name
     )
     variant_profile = os.getenv("NINETOOTHED_AOT_VARIANT_PROFILE", "full")
-    if variant_profile in ("fl2va", "generic"):
+    if variant_profile in ("fl2va", "generic", "contiguous"):
         generic_int32 = next(
             (
                 spec
@@ -112,6 +112,15 @@ def _aot(func, caller, kernel_name, num_warps, num_stages):
         if variant_profile == "fl2va":
             # Keep the contiguous fast path plus generic and overflow fallbacks.
             variant_specs = [variant_specs[0], generic_int32, int64_fallback]
+        elif variant_profile == "contiguous":
+            contiguous_int32 = next(
+                (spec for spec in variant_specs if not spec[1] and spec[2]
+                 and spec[3] == ninetoothed.dtype.int32 and spec[4] == ninetoothed.dtype.int32),
+                None,
+            )
+            variant_specs = [generic_int32, int64_fallback]
+            if contiguous_int32 is not None:
+                variant_specs.insert(0, contiguous_int32)
         else:
             variant_specs = [generic_int32, int64_fallback]
     elif variant_profile != "full":
