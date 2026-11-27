@@ -4,7 +4,7 @@
     "InfiniCore": {
       "url": "https://github.com/cLQW123/buxihuanchiyu",
       "branch": "finals-infinicore",
-      "commit": "764d9f3b89dac8d59fa4a5532e5a1a33c831ffca",
+      "commit": "c3dc8b0c572ea94ff7115c25c275c2daef97f29a",
       "base_commit": "f32e2fbb2a9b2ca912b5711f4f3836c403196a74",
       "preliminary_commit": "4a89f7f0c20b24e3edf44fc249156341fcf0a1b3"
     },
@@ -30,7 +30,7 @@
     }
   },
   "source_manifest": "evidence/source-manifest-finals.json",
-  "source_manifest_sha256": "d2636279c236a97529d964a61c669c566230305b1a7b883e69171cd52f6f4eb7",
+  "source_manifest_sha256": "6f83959c40f2693594a084875bf4a1ac880d25b2f87b8b5c684d12a175032b32",
   "source_manifest_file_count": 6237,
   "source_manifest_scope": "tracked implementation, dependency locks and documentation; source-lock and evidence excluded to avoid recursive hashes"
 }
