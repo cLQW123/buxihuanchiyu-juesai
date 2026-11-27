@@ -1,5 +1,6 @@
 """Install strict NineToothed VAE execution without changing evaluator code."""
 from collections import Counter
+from contextlib import nullcontext
 import functools
 import json
 from pathlib import Path
@@ -8,9 +9,10 @@ import time
 from .ninetoothed_vae_encoder import NineToothedVAEEncoderMode
 from .ninetoothed_vae_video import NineToothedVAEVideoMode
 from .ninetoothed_vae_audio import NineToothedVAEAudioMode
+from .ninetoothed_vae_tiles import VideoTileDecoder, install_tile_dispatch
 
 
-def install_ninetoothed_vae(video_class, audio_class, evidence_path):
+def install_ninetoothed_vae(video_class, audio_class, evidence_path, *, video_device_ids=()):
     """Wrap neural methods; fail on unsupported compute and retain audit data.
 
     Caller controls dtype/device placement and performs normal model loading.
@@ -21,6 +23,8 @@ def install_ninetoothed_vae(video_class, audio_class, evidence_path):
     counters = Counter()
     stages = []
     methods = []
+    if len(video_device_ids) > 1:
+        install_tile_dispatch(video_class)
     for model_class, name, mode_class in (
         (video_class, "encode", NineToothedVAEEncoderMode),
         (video_class, "decode", NineToothedVAEVideoMode),
@@ -36,8 +40,13 @@ def install_ninetoothed_vae(video_class, audio_class, evidence_path):
                 started = time.perf_counter()
                 item = {"stage": label, "status": "started"}
                 try:
-                    with mode:
+                    parallel = (VideoTileDecoder(mode, video_device_ids)
+                                if mode_class is NineToothedVAEVideoMode and len(video_device_ids) > 1
+                                else nullcontext())
+                    with mode, parallel:
                         result = original(*args, **kwargs)
+                        if isinstance(parallel, VideoTileDecoder):
+                            item['tile_devices'] = [device.index for device in parallel.replicas]
                     item["status"] = "completed"
                     return result
                 except BaseException as error:

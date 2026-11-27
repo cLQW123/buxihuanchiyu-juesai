@@ -1,16 +1,22 @@
 """Experimental strict NineToothed execution for the H3 video VAE decoder."""
 import math
+import os
 
 import ninetoothed as nt
 import torch
 
 from infiniop.ops.flash_attention.ninetoothed.flash_attention_scaled import premake as attention_premake
 from infiniop.ops.matmul.ninetoothed.matmul_accumulate_f32 import premake as matrix_premake
+from infiniop.ops.matmul.ninetoothed.vae_linear import premake as linear_premake
 from infiniop.ops.vae_support.ninetoothed.normalization import premake as norm_premake
 from .ninetoothed_vae_encoder import NineToothedVAEEncoderMode, _DTYPES, _kernel, pointwise
 
 
 class NineToothedVAEVideoMode(NineToothedVAEEncoderMode):
+    def __init__(self):
+        super().__init__()
+        self.fused_linear = os.getenv('SGCUP_VIDEO_VAE_FUSED_LINEAR', '1') == '1'
+
     def __torch_dispatch__(self, func, types, args=(), kwargs=None):
         kwargs = kwargs or {}
         name = str(func)
@@ -60,6 +66,12 @@ class NineToothedVAEVideoMode(NineToothedVAEEncoderMode):
             if bias is not None and bias.dtype != dtype:
                 bias = pointwise(bias, 0, dtype=dtype)
             flat = x.contiguous().view(-1, weight.shape[1])
+            if self.fused_linear:
+                output = torch.empty((flat.shape[0], weight.shape[0]), device=x.device, dtype=dtype)
+                if output.numel():
+                    affine = bias if bias is not None else output[0]
+                    _kernel(linear_premake, bias is not None)(flat, weight.t(), output, affine, bias is not None)
+                return output.view(*x.shape[:-1], weight.shape[0])
             accumulator = torch.empty((flat.shape[0], weight.shape[0]),
                                       device=x.device, dtype=torch.float32)
             _kernel(matrix_premake)(flat, weight.t(), accumulator, 2)

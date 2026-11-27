@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import resource
 import sys
+from threading import Lock
 import time
 
 import torch
@@ -17,6 +18,7 @@ def install_kernel_trace(directory):
     original = encoder._kernel
     seen = set()
     constructed = set()
+    trace_lock = Lock()
 
     def record(item):
         item['max_rss_kib'] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
@@ -29,9 +31,10 @@ def install_kernel_trace(directory):
         kernel = {'module': premake.__module__, 'name': premake.__name__,
                   'arguments': repr(args), 'keywords': repr(kwargs)}
         key = json.dumps(kernel, sort_keys=True)
-        if key not in constructed:
-            constructed.add(key)
-            record({'phase': 'construct', 'kernel': kernel})
+        with trace_lock:
+            if key not in constructed:
+                constructed.add(key)
+                record({'phase': 'construct', 'kernel': kernel})
         function = original(premake, *args, **kwargs)
 
         @functools.wraps(function)
@@ -42,14 +45,16 @@ def install_kernel_trace(directory):
                        for value in arguments]
             signature = json.dumps([kernel, tensors], sort_keys=True)
             item = {'phase': 'launch', 'kernel': kernel, 'tensors': tensors}
-            first = signature not in seen
-            if first:
-                seen.add(signature)
-                record(item)
-                print('NINETOOTHED_KERNEL_TRACE', signature, flush=True)
+            with trace_lock:
+                first = signature not in seen
+                if first:
+                    seen.add(signature)
+                    record(item)
+                    print('NINETOOTHED_KERNEL_TRACE', signature, flush=True)
             result = function(*arguments)
             if first:
-                record({**item, 'phase': 'returned'})
+                with trace_lock:
+                    record({**item, 'phase': 'returned'})
             return result
 
         return launch

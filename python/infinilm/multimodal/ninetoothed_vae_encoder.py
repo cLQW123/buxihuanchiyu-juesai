@@ -8,6 +8,7 @@ from collections import Counter
 import functools
 import math
 import os
+from threading import Lock
 
 import ninetoothed as nt
 import torch
@@ -23,6 +24,7 @@ from infiniop.ops.vae_support.ninetoothed.support import (
 
 _DTYPES = {torch.float32: nt.float32, torch.bfloat16: nt.bfloat16,
            torch.float16: nt.float16}
+_compiler_lock = Lock()
 
 
 @functools.cache
@@ -33,10 +35,18 @@ def _prepare_compiler():
 
 
 @functools.cache
-def _kernel(premake, *args, **kwargs):
+def _compile_kernel(premake, *args, **kwargs):
     _prepare_compiler()
     return nt.make(*premake(*args, **kwargs), num_warps=4, num_stages=1,
                    max_num_configs=1)
+
+
+@functools.cache
+def _kernel(premake, *args, **kwargs):
+    # NineToothed writes the generated entry during construction. Concurrent
+    # decoder workers share one constructed launcher per signature.
+    with _compiler_lock:
+        return _compile_kernel(premake, *args, **kwargs)
 
 
 def pointwise(input, operation, other=None, *, dtype=None,
