@@ -16,13 +16,20 @@ def build():
 
     if os.getenv("INFINICORE_NINETOOTHED_PROFILE") == "fl2va":
         from .flash_attention_scaled import premake
+        output_dir = infiniop.ninetoothed.build.BUILD_DIRECTORY_PATH
+        kernel_name = "flash_attention_bf16_bshd_32_32_w2"
+        variant = dict(with_kv_cache=0, emb_dim=128, is_causal=0, with_attn_mask=0,
+                       causal_variant=2, dtype=ninetoothed.bfloat16, block_size_m=32, block_size_n=32)
+        if not all((output_dir / f"{kernel_name}.{suffix}").is_file() for suffix in ("h", "so")):
+            ninetoothed.make(*premake(**variant), caller="cuda", kernel_name=kernel_name,
+                             output_dir=output_dir, num_warps=2, num_stages=1)
         return infiniop.ninetoothed.build.build(
             premake,
             dict(with_kv_cache=(0,), emb_dim=(64, 72, 128), is_causal=(0, 1),
                  with_attn_mask=(0,), causal_variant=(2,),
                  dtype=(ninetoothed.bfloat16,), block_size_m=(32,), block_size_n=(32,)),
             caller="cuda", op_name="flash_attention",
-            output_dir=infiniop.ninetoothed.build.BUILD_DIRECTORY_PATH,
+            output_dir=output_dir,
             extra_variants=(dict(with_kv_cache=0, emb_dim=128, is_causal=0,
                                  with_attn_mask=0, causal_variant=2,
                                  dtype=ninetoothed.bfloat16, block_size_m=64, block_size_n=32),))

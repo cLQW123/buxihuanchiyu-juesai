@@ -19,6 +19,7 @@ from infinicore.context import (
     start_graph_recording,
     stop_graph_recording,
     sync_device,
+    trim_memory,
     sync_stream,
 )
 from infinicore.device import device
@@ -210,6 +211,7 @@ __all__ = [
     "get_stream",
     "set_device",
     "sync_device",
+    "trim_memory",
     "sync_stream",
     "is_graph_recording",
     "start_graph_recording",

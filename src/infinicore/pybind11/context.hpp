@@ -24,6 +24,18 @@ inline void bind(py::module &m) {
     // Synchronization
     m.def("sync_stream", &syncStream, "Synchronize the current stream");
     m.def("sync_device", &syncDevice, "Synchronize the current device");
+    m.def("trim_memory", [](Device device) {
+        const auto previous = getDevice();
+        setDevice(device);
+        try {
+            syncStream();
+            trimMemory();
+        } catch (...) {
+            setDevice(previous);
+            throw;
+        }
+        setDevice(previous);
+    }, py::arg("device"), "Wait for the device stream and release unused, unpinned allocation blocks");
 
     // Graph
     m.def("is_graph_recording", &isGraphRecording, "Check if graph recording is turned on");

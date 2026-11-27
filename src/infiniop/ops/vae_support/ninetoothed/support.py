@@ -25,7 +25,7 @@ def premake_pointwise(ndim,operation,input_dtype=None,other_dtype=None,output_dt
  if not 0<=operation<=13:raise ValueError('Unknown VAE pointwise operation')
  tensors=(nt.Tensor(ndim,dtype=input_dtype),nt.Tensor(ndim,dtype=other_dtype),nt.Tensor(ndim,dtype=output_dtype),nt.Tensor(0,constexpr=True,value=operation),nt.Tensor(0,constexpr=True,value=lower),nt.Tensor(0,constexpr=True,value=upper))
  return functools.partial(elementwise,block_size=512),pointwise,tensors
-def padding_arrangement(input,output,*,padding,mode):
+def padded_view(input,padding,mode):
  if mode=='constant':padded=input.pad(padding)
  else:
   input._inputs.append([])
@@ -40,7 +40,9 @@ def padding_arrangement(input,output,*,padding,mode):
    return (tuple(mapped),)
   padded=nt.Tensor(shape=tuple(size+sum(p) for size,p in zip(input.shape,padding)),dtype=input.dtype,source=input.source,target_dims=input.target_dims,_offsets=offsets,_outputs=[input._inputs[0]])
   input._levels.append([padded])
- return elementwise(padded,output,block_size=512)
+ return padded
+def padding_arrangement(input,output,*,padding,mode):
+ return elementwise(padded_view(input,padding,mode),output,block_size=512)
 def copy_application(input,output):output=input
 def premake_padding(ndim,padding,mode,dtype):
  if mode not in ('constant','reflect','replicate') or len(padding)!=ndim:raise ValueError('Unsupported padding')

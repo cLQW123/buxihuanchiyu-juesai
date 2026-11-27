@@ -43,6 +43,11 @@ def sync_device():
     _infinicore.sync_device()
 
 
+def trim_memory(device):
+    """Wait for the selected InfiniCore stream and release free allocation blocks."""
+    _infinicore.trim_memory(device._underlying)
+
+
 def get_stream():
     """Get the current stream.
 
