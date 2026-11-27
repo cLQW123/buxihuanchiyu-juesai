@@ -1,8 +1,13 @@
+import functools
 import importlib
 import sys
+from threading import RLock
 
 from ninetoothed.generation import CodeGenerator
 from ninetoothed.utils import calculate_default_configs
+
+
+_jit_compile_lock = RLock()
 
 
 def jit(
@@ -99,9 +104,21 @@ class JIT:
         )
         module = import_from_path(source_file, source_file)
         module_vars = vars(module)
+        kernel = module_vars[self._kernel_name]
+        compile_on_miss = getattr(kernel, '_do_compile', None)
+        if callable(compile_on_miss):
+            # Different GPU ordinals may miss the same specialization together.
+            # Serialize its cache publication on shared filesystems. Cached
+            # launches still use their original device stream without this lock.
+            @functools.wraps(compile_on_miss)
+            def compile_serially(*args, **kwargs):
+                with _jit_compile_lock:
+                    return compile_on_miss(*args, **kwargs)
+
+            kernel._do_compile = compile_serially
 
         handle = _Handle(
-            module_vars[self._kernel_name],
+            kernel,
             module_vars[code_generator.launch_func_name],
             source_file,
         )
