@@ -31,6 +31,7 @@ def collect_runtime_policy(root, prefix):
                           ('SGCUP_RELEASE_CONDITION_ENCODER', '1'),
                           ('SGCUP_DEFER_H3_LOAD', '1'),
                           ('SGCUP_FL2VA_WEIGHT_LOAD', '1'),
+                          ('SGCUP_QWEN_QKV', '1'),
                           ('SGCUP_AUDIO_VAE_FUSED_SNAKE', '0'), ('SGCUP_AUDIO_VAE_VECTOR_PHASES', '0'),
                           ('SGCUP_AUDIO_VAE_CONV_TILING', '0')):
         value = os.environ.get(name, default)
@@ -63,6 +64,11 @@ def collect_runtime_policy(root, prefix):
                'build/h3-adaln/minimax_h3_gated_residual_bf16.so',
                'build/qwen-rms/sgcup_qwen_rms_v140_128.so',
                'build/qwen-rms/sgcup_qwen_rms_v140_5120.so')]
+    if switches['SGCUP_QWEN_QKV'] == '1':
+        if Path(os.environ.get('SGCUP_QWEN_QKV_KERNEL_DIR', '/missing-sgcup-kernel-directory')).resolve() != (
+                root / 'build/qwen-qkv').resolve():
+            raise RuntimeError('SGCUP_QWEN_QKV_KERNEL_DIR must select this source build')
+        paths.append(root / 'build/qwen-qkv/sgcup_qwen_qkv_bf16.so')
     generated = root / 'Projects/InfiniCore/build/ninetoothed'
     for name in ('flash_attention_0_128_0_0_2_INFINI_DTYPE_BF16_64_32.so',
                  'flash_attention_bf16_bshd_64_32_contiguous.so'):
@@ -92,6 +98,8 @@ def collect_runtime_policy(root, prefix):
             'switches': switches,
             'attention': 'NineToothed Hygon flash attention and MHA registration plugin',
             'tensor_parallel_linear': 'original InfiniCore GEMM followed by allreduce',
+            'condition_qkv': ('NineToothed BF16 projection with FP32 accumulation'
+                              if switches['SGCUP_QWEN_QKV'] == '1' else 'original InfiniCore GEMM'),
             'optional_fp32_matmul': 'disabled',
             'pythonpath': os.environ.get('PYTHONPATH', '').split(os.pathsep),
             'libraries': libraries}

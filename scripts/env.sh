@@ -41,5 +41,6 @@ export SGCUP_H3_ROPE_KERNEL_DIR="$sgcup_root/build/h3-rope"
 export SGCUP_H3_ADALN_KERNEL_DIR="$sgcup_root/build/h3-adaln"
 export SGCUP_H3_OPTIMIZATIONS="${SGCUP_H3_OPTIMIZATIONS:-1}"
 export SGCUP_QWEN_RMS_KERNEL_DIR="$sgcup_root/build/qwen-rms"
+export SGCUP_QWEN_QKV_KERNEL_DIR="$sgcup_root/build/qwen-qkv"
 mkdir -p "$TRITON_CACHE_DIR" "$NINETOOTHED_CACHE_DIR"
 unset sgcup_path sgcup_inherited_paths sgcup_dependency_paths
