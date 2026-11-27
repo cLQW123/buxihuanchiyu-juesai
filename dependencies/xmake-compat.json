@@ -1,0 +1,10 @@
+{
+  "source": "https://old-releases.ubuntu.com/ubuntu/pool/main/r/readline/",
+  "package": "libreadline7_7.0-5_amd64.deb",
+  "files": {
+    "libreadline7_7.0-5_amd64.deb": "ef7d26be3fdc06261cbb2b0b3e002208edbd9868628b0143787dcd5ce3539ef9",
+    "readline_7.0-5.debian.tar.xz": "5c1cc7396a670ce7e6e4c0bc36e8d3067b7642bea5b30fc3ff22bf8e65d2ee80",
+    "readline_7.0-5.dsc": "4a804235e91ced3b957b0772101ca3992f5ad051e6540b8c41a1f98a06e84033",
+    "readline_7.0.orig.tar.gz": "750d437185286f40a369e1e4f4764eda932b9459b5ec9a731628393dd3d32334"
+  }
+}

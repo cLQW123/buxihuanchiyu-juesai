@@ -1,6 +1,7 @@
 """Package the pinned finals source, offline dependencies and selected evidence."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import tarfile
 import tempfile
@@ -47,6 +48,15 @@ def main():
                 archive.addfile(member, content)
             for name in DEPENDENCIES:
                 archive.add(ROOT / 'inputs' / name, arcname=f'{prefix}/inputs/{name}')
+            compatibility = ROOT / 'inputs/xmake-compat'
+            if compatibility.is_dir():
+                manifest = json.loads((ROOT / 'dependencies/xmake-compat.json').read_text())
+                for name, expected in manifest['files'].items():
+                    path = compatibility / name
+                    with path.open('rb') as stream:
+                        if hashlib.file_digest(stream, 'sha256').hexdigest() != expected:
+                            raise RuntimeError('Altered xmake compatibility file: ' + name)
+                    archive.add(path, arcname=f'{prefix}/inputs/xmake-compat/{name}')
             archive.add(evidence, arcname=f'{prefix}/evidence/finals')
         with tarfile.open(temporary) as archive:
             members = set(archive.getnames())

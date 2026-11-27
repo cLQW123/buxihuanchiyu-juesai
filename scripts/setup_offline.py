@@ -103,6 +103,21 @@ def main():
     if venv.exists():
         raise RuntimeError('Use a fresh checkout/build directory; refusing to replace ' + str(venv))
     build.mkdir(exist_ok=True)
+    quote = shlex.quote
+    compatibility = ROOT / 'inputs/xmake-compat'
+    compatibility_receipt = {}
+    tool_environment = []
+    if compatibility.is_dir() and args.xmake_root == (ROOT / 'inputs/vendor-xmake').resolve():
+        manifest = json.loads((ROOT / 'dependencies/xmake-compat.json').read_text())
+        package = compatibility / manifest['package']
+        expected = manifest['files'][package.name]
+        if sha256(package) != expected:
+            raise RuntimeError('Altered xmake compatibility package: ' + str(package))
+        destination = build / 'xmake-compat'
+        subprocess.run(['dpkg-deb', '-x', str(package), str(destination)], check=True)
+        libraries = quote(str(destination / 'lib/x86_64-linux-gnu'))
+        tool_environment.append('export LD_LIBRARY_PATH=' + libraries + '"${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"')
+        compatibility_receipt = {'xmake_compatibility': {'package': str(package), 'sha256': expected}}
     subprocess.run([sys.executable, '-m', 'venv', str(venv)], check=True)
     python = venv / 'bin/python'
     site = Path(subprocess.check_output([str(python), '-c',
@@ -123,7 +138,6 @@ def main():
     tools = build / 'tools'
     shutil.copytree(args.xmake_root, tools)
     executable_dirs = (venv / 'bin', tools / 'bin', args.gcc_root / 'bin')
-    quote = shlex.quote
     activation = '\n'.join([
         '#!/usr/bin/env bash',
         '# Generated from explicit competition dependency paths; no inherited Python overlays.',
@@ -150,6 +164,7 @@ def main():
         'for sgcup_lib in lib64 isl/lib gmp/lib mpfr/lib mpc/lib; do',
         '  export LD_LIBRARY_PATH=' + quote(str(args.gcc_root)) + '/"$sgcup_lib:$LD_LIBRARY_PATH"',
         'done',
+        *tool_environment,
         'export LIBRARY_PATH="$DTK_ROOT/lib:$DTK_ROOT/hip/lib:$HYGON_CUDA_HOME/lib64:$LIBRARY_PATH"',
         'export CPLUS_INCLUDE_PATH="$DTK_ROOT/include:$HYGON_CUDA_HOME/include:$CPLUS_INCLUDE_PATH"',
         'export PYTORCH_INCLUDE_DIR=' + quote(str(args.vendor_torch_site / 'torch/include')),
@@ -172,6 +187,7 @@ def main():
         'offline_lock_sha256': sha256(ROOT / 'dependencies/offline-lock.json'),
         'wheel_count': len(wheel_paths), 'toolchain': {
             key: str(getattr(args, key)) for key in ('dtk_root', 'gcc_root', 'xmake_root')},
+        **compatibility_receipt,
     }
     (build / 'offline-environment.json').write_text(json.dumps(receipt, indent=2) + '\n')
     print('ISOLATED_OFFLINE_PYTHON_READY', json.dumps(receipt), flush=True)

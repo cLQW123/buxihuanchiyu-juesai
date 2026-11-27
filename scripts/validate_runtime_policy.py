@@ -22,9 +22,9 @@ def collect_runtime_policy(root, prefix):
         raise RuntimeError('SGCUP_H3_OPTIMIZATIONS must be 1 (finals) or 0 (preliminary comparison)')
     switches['SGCUP_H3_OPTIMIZATIONS'] = optimization_mode
     for name, default in (('SGCUP_VIDEO_VAE_PARALLEL', '1'), ('SGCUP_VIDEO_VAE_FUSED_LINEAR', '1'),
-                          ('SGCUP_VIDEO_VAE_ATTENTION_TILES', '1'), ('SGCUP_TRIM_BEFORE_VIDEO_DECODE', '0'),
+                          ('SGCUP_VIDEO_VAE_ATTENTION_TILES', '1'), ('SGCUP_TRIM_BEFORE_VIDEO_DECODE', '1'),
                           ('SGCUP_VIDEO_VAE_ENCODER_FUSED_PADDING', '0'),
-                          ('SGCUP_VIDEO_VAE_ENCODER_CONV_TILING', '0'),
+                          ('SGCUP_VIDEO_VAE_ENCODER_CONV_TILING', '1'),
                           ('SGCUP_H3_COMBINED_OUTPUT_COPIES', '0'),
                           ('SGCUP_H3_CONTIGUOUS_ATTENTION', '0'),
                           ('SGCUP_AUDIO_VAE_FUSED_SNAKE', '0'), ('SGCUP_AUDIO_VAE_VECTOR_PHASES', '0'),
@@ -35,7 +35,7 @@ def collect_runtime_policy(root, prefix):
         switches[name] = value
     for name, default in (('SGCUP_VIDEO_VAE_DEVICES', '2'), ('SGCUP_VIDEO_VAE_TILE_BATCH', '4'),
                           ('SGCUP_VIDEO_VAE_ENCODER_DEVICES', '1'),
-                          ('SGCUP_VIDEO_VAE_ENCODER_TILE_BATCH', '1')):
+                          ('SGCUP_VIDEO_VAE_ENCODER_TILE_BATCH', '2')):
         value = os.environ.get(name, default)
         if value not in ('1', '2', '3', '4'):
             raise RuntimeError(f'{name} must be between 1 and 4')

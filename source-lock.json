@@ -30,7 +30,7 @@
     }
   },
   "source_manifest": "evidence/source-manifest-finals.json",
-  "source_manifest_sha256": "f9cc12f90ca87b7171a27d78800244d30e479afcfbfa000e0386628123bdd408",
-  "source_manifest_file_count": 6236,
+  "source_manifest_sha256": "7d89ea878eae0be78d44dd7f113c6149c6ae05d0f5c0cd45b7ad31faa0be857b",
+  "source_manifest_file_count": 6237,
   "source_manifest_scope": "tracked implementation, dependency locks and documentation; source-lock and evidence excluded to avoid recursive hashes"
 }
