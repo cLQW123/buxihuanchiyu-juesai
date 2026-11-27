@@ -17,9 +17,10 @@
     },
     "ninetoothed": {
       "url": "https://github.com/cLQW123/buxihuanchiyu",
-      "branch": "sgcup-ninetoothed-20261113",
-      "commit": "db28777b0e4cba1e76db9c47579879bbf4021c61",
-      "base_commit": "daf55c76c8e8b50904b0b84678d9bca93a1c8948"
+      "branch": "finals-ninetoothed",
+      "commit": "75f09f64a5d799da6b84e7db004cc5dafc05f021",
+      "base_commit": "daf55c76c8e8b50904b0b84678d9bca93a1c8948",
+      "preliminary_commit": "db28777b0e4cba1e76db9c47579879bbf4021c61"
     },
     "ntops": {
       "url": "https://github.com/InfiniTensor/ntops",
@@ -29,7 +30,7 @@
     }
   },
   "source_manifest": "evidence/source-manifest-finals.json",
-  "source_manifest_sha256": "7fe20433e87810faa1908c84094daff9fc300a04e0b2634940f6b7cb3195976d",
-  "source_manifest_file_count": 6229,
+  "source_manifest_sha256": "98ed77b8c7d39f47c95322578a41c385046d7f64098bd8f385683813593e6ab3",
+  "source_manifest_file_count": 6230,
   "source_manifest_scope": "tracked implementation, dependency locks and documentation; source-lock and evidence excluded to avoid recursive hashes"
 }
