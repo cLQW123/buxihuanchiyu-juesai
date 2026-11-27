@@ -20,7 +20,7 @@ from .ninetoothed_vae_tiles import (
 def install_ninetoothed_vae(video_class, audio_class, evidence_path, *, video_device_ids=(),
                            encoder_batch_size=1, encoder_device_ids=(),
                            fuse_encoder_padding=False, tune_encoder_conv=False,
-                           fuse_snake_beta=False, vector_audio_phases=False):
+                           fuse_snake_beta=False, vector_audio_phases=False, tune_audio_conv=False):
     """Wrap neural methods; fail on unsupported compute and retain audit data.
 
     Caller controls dtype/device placement and performs normal model loading.
@@ -54,7 +54,8 @@ def install_ninetoothed_vae(video_class, audio_class, evidence_path, *, video_de
             @functools.wraps(original)
             def execute(*args, **kwargs):
                 if mode_class is NineToothedVAEAudioMode:
-                    mode = mode_class(fuse_snake_beta=fuse_snake_beta, vector_phases=vector_audio_phases)
+                    mode = mode_class(fuse_snake_beta=fuse_snake_beta, vector_phases=vector_audio_phases,
+                                      tune_conv=tune_audio_conv)
                 elif mode_class is NineToothedVAEEncoderMode:
                     mode = mode_class(fuse_encoder_padding=fuse_encoder_padding, tune_encoder_conv=tune_encoder_conv)
                 else:

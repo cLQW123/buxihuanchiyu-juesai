@@ -46,10 +46,11 @@ def install_audio_activation_dispatch(activation_class):
 
 
 class NineToothedVAEAudioMode(NineToothedVAEEncoderMode):
-    def __init__(self, *, fuse_snake_beta=False, vector_phases=False):
+    def __init__(self, *, fuse_snake_beta=False, vector_phases=False, tune_conv=False):
         super().__init__()
         self.fuse_snake_beta = fuse_snake_beta
         self.vector_phases = vector_phases
+        self.tune_conv = tune_conv
 
     def __torch_dispatch__(self, func, types, args=(), kwargs=None):
         kwargs = kwargs or {}
@@ -132,6 +133,10 @@ class NineToothedVAEAudioMode(NineToothedVAEEncoderMode):
                             transpose=True, kernel_last=last,
                             kernel_period=stride // divisor, round_before_bias=True)(input, weight, bias, target)
             return output
+        tiles = {}
+        if self.tune_conv and dtype == torch.bfloat16 and output_channels // groups >= 32 and output_length >= 256:
+            tiles = {'block_size_m': 64, 'block_size_n': 64 if output_channels // groups < 128 else 128}
+            self.operations['ninetoothed.conv1d_tuned_tiles'] += 1
         for group in range(groups):
             x = input[:, group * (channels // groups):(group + 1) * (channels // groups)]
             y = output[:, group * (output_channels // groups):(group + 1) * (output_channels // groups)]
@@ -140,7 +145,7 @@ class NineToothedVAEAudioMode(NineToothedVAEEncoderMode):
                 w = weight[group * (output_channels // groups):(group + 1) * (output_channels // groups)]
                 _kernel(conv1d_premake, _DTYPES[dtype], stride=stride,
                         pad_left=padding, pad_right=padding, dilation=dilation,
-                        round_before_bias=True)(x, w, b, y, 2)
+                        round_before_bias=True, **tiles)(x, w, b, y, 2)
                 continue
             w = weight[group * (channels // groups):(group + 1) * (channels // groups)]
             divisor = math.gcd(stride, dilation)
@@ -161,5 +166,5 @@ class NineToothedVAEAudioMode(NineToothedVAEEncoderMode):
                 _kernel(conv1d_premake, _DTYPES[dtype], stride=1,
                         pad_left=pad_left, pad_right=pad_right, dilation=step,
                         transpose=True, kernel_last=last, kernel_period=period,
-                        round_before_bias=True)(x, w, b, target, 2)
+                        round_before_bias=True, **tiles)(x, w, b, target, 2)
         return output
