@@ -1,8 +1,31 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
+import itertools
 import re
 
 
 def auto_generate(name):
     return f"ninetoothed_{name}"
+
+
+_tensor_names = ContextVar("ninetoothed_tensor_names", default=None)
+
+
+@contextmanager
+def stable_tensor_names():
+    """Give a self-contained tensor arrangement reproducible implicit names."""
+    token = _tensor_names.set(itertools.count())
+    try:
+        yield
+    finally:
+        _tensor_names.reset(token)
+
+
+def tensor_name(instance):
+    sequence = _tensor_names.get()
+    if sequence is None:
+        return auto_generate(f"tensor_{instance}")
+    return auto_generate(f"local_tensor_{next(sequence)}")
 
 
 def make_constexpr(name):

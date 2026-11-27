@@ -9,6 +9,7 @@ import math
 import os
 import pathlib
 import subprocess
+import tempfile
 import textwrap
 
 import triton
@@ -83,7 +84,7 @@ class CodeGenerator(ast.NodeTransformer):
                     dependencies.add(obj.src)
 
             return "\n".join(
-                f"@triton.jit\n{dependency}" for dependency in dependencies
+                f"@triton.jit\n{dependency}" for dependency in sorted(dependencies)
             )
 
         self.launch_func_name = f"launch_{kernel_name}"
@@ -912,8 +913,14 @@ def cache_source(source):
     cache_file = CACHE_DIR / f"{digest}.py"
 
     if not cache_file.exists():
-        with open(cache_file, "w", encoding="utf-8") as f:
-            f.write(source)
+        file = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=CACHE_DIR, delete=False)
+        temporary = pathlib.Path(file.name)
+        try:
+            with file:
+                file.write(source)
+            os.replace(temporary, cache_file)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     return cache_file
 

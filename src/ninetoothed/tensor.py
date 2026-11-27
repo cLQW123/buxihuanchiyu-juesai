@@ -47,7 +47,7 @@ class Tensor:
         if name is not None:
             self.name = name
         else:
-            self.name = naming.auto_generate(f"tensor_{type(self).num_instances}")
+            self.name = naming.tensor_name(type(self).num_instances)
 
         assert ndim is not None or shape is not None, (
             "Either `ndim` or `shape` must be provided."
