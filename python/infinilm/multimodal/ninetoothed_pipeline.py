@@ -8,7 +8,9 @@ import hashlib
 import inspect
 import json
 from pathlib import Path
+import time
 
+import infinicore
 import torch
 
 from . import ninetoothed_pipeline_arithmetic as arithmetic
@@ -19,7 +21,7 @@ from .ninetoothed_initializers import rotary_init, kaiser_sinc_filter1d
 from infiniop.ops.vae_support.ninetoothed.grid import premake as premake_grid
 
 
-def install_pipeline_arithmetic(evidence_path):
+def install_pipeline_arithmetic(evidence_path, *, trim_device_ids=()):
     from diffusers.modular_pipelines.minimax_h3 import encoders, decoders, before_denoise
     from diffusers.models.autoencoders import autoencoder_kl_minimax_h3 as video_vae
     from diffusers.models.autoencoders import autoencoder_kl_minimax_h3_audio as audio_vae
@@ -82,6 +84,16 @@ def install_pipeline_arithmetic(evidence_path):
         if block.output_type not in ("pil", "np", "pt"):
             raise ValueError("Video output_type must be 'pil', 'np' or 'pt'")
         device = components._execution_device
+        if trim_device_ids:
+            started = time.perf_counter()
+            before = {index: torch.cuda.mem_get_info(index)[0] for index in trim_device_ids}
+            for index in trim_device_ids:
+                with torch.cuda.device(index):
+                    infinicore.trim_memory(infinicore.device('cuda', index))
+            after = {index: torch.cuda.mem_get_info(index)[0] for index in trim_device_ids}
+            receipt = {'free_before_bytes': before, 'free_after_bytes': after,
+                       'seconds': time.perf_counter() - started}
+            evidence.with_name('decoder-memory-trim.json').write_text(json.dumps(receipt, indent=2))
         mean = torch.tensor(components.vae.config.latents_mean, device=device).view(1, -1, 1, 1, 1)
         std = torch.tensor(components.vae.config.latents_std, device=device).view(1, -1, 1, 1, 1)
         latent = arithmetic.denormalize_latents(block.latents, mean, std)

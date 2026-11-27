@@ -13,7 +13,7 @@ from threading import Lock
 import ninetoothed as nt
 from ninetoothed.naming import stable_tensor_names
 import torch
-from torch.utils._python_dispatch import TorchDispatchMode
+from torch.utils._python_dispatch import TorchDispatchMode, _get_current_dispatch_mode
 
 from infiniop.ops.conv3d.ninetoothed.conv3d import premake as conv3d_premake
 from infiniop.ops.group_norm.ninetoothed.group_norm import premake as group_norm_premake
@@ -75,6 +75,43 @@ def pointwise(input, operation, other=None, *, dtype=None,
     return result.reshape(()) if scalar_result else result
 
 
+def install_encoder_padding_dispatch(convolution_class):
+    original = convolution_class.forward
+
+    @functools.wraps(original)
+    def forward(module, pixels):
+        mode = _get_current_dispatch_mode()
+        if (not isinstance(mode, NineToothedVAEEncoderMode) or not mode.fuse_encoder_padding
+                or not torch.is_inference_mode_enabled() or pixels.ndim != 5 or pixels.shape[2] != 1
+                or pixels.device.type != 'cuda' or pixels.dtype != torch.bfloat16
+                or pixels.dtype != module.weight.dtype or module.groups != 1
+                or (module.bias is not None and module.bias.dtype != pixels.dtype)
+                or module.spatial_padding_mode not in ('constant', 'reflect', 'replicate')
+                or (module.spatial_padding_mode == 'reflect' and min(pixels.shape[-2:]) <= module.spatial_padding)
+                or not (module.spatial_padding or module.temporal_padding)):
+            return original(module, pixels)
+
+        spatial_padding = ((module.spatial_padding, module.spatial_padding),) * 2 if module.spatial_padding else ()
+        padding = (module.temporal_padding, 2 * module.spatial_padding, 2 * module.spatial_padding)
+        output_spatial = tuple((size + extra - dilation * (kernel - 1) - 1) // stride + 1
+                               for size, extra, dilation, kernel, stride in zip(
+                                   pixels.shape[2:], padding, module.dilation, module.kernel_size, module.stride))
+        output = torch.empty((pixels.shape[0], module.out_channels, *output_spatial),
+                             device=pixels.device, dtype=pixels.dtype)
+        bias = module.bias
+        if bias is None:
+            bias = torch.zeros(module.out_channels, device=pixels.device, dtype=pixels.dtype)
+        _kernel(conv3d_premake, stride=module.stride, dilation=module.dilation,
+                dtype=nt.bfloat16, round_before_bias=True,
+                spatial_padding=spatial_padding, spatial_mode=module.spatial_padding_mode,
+                causal_padding=module.temporal_padding, **mode.conv3d_tile(output))(
+                    pixels, module.weight, bias, output, 2)
+        mode.operations['ninetoothed.conv3d_padded'] += 1
+        return output
+
+    convolution_class.forward = forward
+
+
 class NineToothedVAEEncoderMode(TorchDispatchMode):
     """Use only with an encoder until component/model validation has passed."""
 
@@ -94,9 +131,18 @@ class NineToothedVAEEncoderMode(TorchDispatchMode):
         "aten.tile.default", "aten.meshgrid.indexing",
     }
 
-    def __init__(self):
+    def __init__(self, *, fuse_encoder_padding=False, tune_encoder_conv=False):
         super().__init__()
+        self.fuse_encoder_padding = fuse_encoder_padding
+        self.tune_encoder_conv = tune_encoder_conv
         self.operations = Counter()
+
+    def conv3d_tile(self, output):
+        if (self.tune_encoder_conv and output.dtype == torch.bfloat16 and output.size(1) >= 64
+                and output.numel() // output.size(1) >= 256):
+            self.operations['ninetoothed.conv3d_tile64x128'] += 1
+            return {'block_size_m': 64, 'block_size_n': 128}
+        return {}
 
     def __torch_dispatch__(self, func, types, args=(), kwargs=None):
         kwargs = kwargs or {}
@@ -214,6 +260,7 @@ class NineToothedVAEEncoderMode(TorchDispatchMode):
             if bias is None:
                 bias = torch.zeros(weight.shape[0], device=x.device, dtype=x.dtype)
             _kernel(conv3d_premake, stride=stride, padding=padding, dilation=dilation,
-                    dtype=_DTYPES[x.dtype], round_before_bias=True)(x, weight, bias, output, 2)
+                    dtype=_DTYPES[x.dtype], round_before_bias=True, **self.conv3d_tile(output))(
+                        x, weight, bias, output, 2)
             return output
         raise NotImplementedError(f"VAE encoder operation is not ported: {name}")

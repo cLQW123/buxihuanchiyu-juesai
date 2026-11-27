@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import itertools
+import os
 from dataclasses import dataclass, fields
 from pathlib import Path
 from types import SimpleNamespace
@@ -456,6 +457,19 @@ class MiniMaxH3TransformerRunner:
         _synchronize_torch_cuda()
         return output
 
+    @staticmethod
+    def _copy_predictions(video, audio, device):
+        outputs = tuple(torch.empty(tuple(tensor.shape), device=device,
+                                    dtype=infinicore.utils.to_torch_dtype(tensor.dtype))
+                        for tensor in (video, audio))
+        # Torch can reuse storage on its current stream. Finish that stream before
+        # sending the two copies to the native stream, then wait for both together.
+        torch.cuda.current_stream(device).synchronize()
+        for destination, source in zip(outputs, (video, audio)):
+            infinicore.from_torch(destination).copy_(source)
+        infinicore.sync_stream()
+        return outputs
+
     def __call__(
         self,
         inputs: MiniMaxH3TransformerInputs,
@@ -486,8 +500,11 @@ class MiniMaxH3TransformerRunner:
         audio = output["hidden_states"]
         if return_torch:
             torch_device = inputs.video_hidden_states.device
-            video = self._to_torch(video, torch_device)
-            audio = self._to_torch(audio, torch_device)
+            if torch_device.type == 'cuda' and os.getenv('SGCUP_H3_COMBINED_OUTPUT_COPIES', '0') == '1':
+                video, audio = self._copy_predictions(video, audio, torch_device)
+            else:
+                video = self._to_torch(video, torch_device)
+                audio = self._to_torch(audio, torch_device)
         return MiniMaxH3TransformerOutput(sample=video, audio_sample=audio)
 
 

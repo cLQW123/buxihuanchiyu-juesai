@@ -1,11 +1,15 @@
 """Experimental strict NineToothed dispatch for the H3 audio VAE decoder."""
+import functools
 import math
 
 import torch
+from torch.utils._python_dispatch import _get_current_dispatch_mode
 
 from infiniop.ops.conv1d.ninetoothed.conv1d import premake as conv1d_premake
 from infiniop.ops.conv1d.ninetoothed.depthwise import premake as depthwise_premake
+from infiniop.ops.conv1d.ninetoothed.depthwise_transpose import premake as depthwise_transpose_premake
 from infiniop.ops.vae_support.ninetoothed.support import premake_weight_norm
+from infiniop.ops.vae_support.ninetoothed.snake_beta import premake_activation, premake_parameters
 from .ninetoothed_vae_encoder import (
     NineToothedVAEEncoderMode,
     _DTYPES,
@@ -14,7 +18,39 @@ from .ninetoothed_vae_encoder import (
 )
 
 
+def install_audio_activation_dispatch(activation_class):
+    original = activation_class.forward
+
+    @functools.wraps(original)
+    def forward(module, hidden_states):
+        mode = _get_current_dispatch_mode()
+        alpha, beta = module.alpha, module.beta
+        if (not isinstance(mode, NineToothedVAEAudioMode) or not mode.fuse_snake_beta
+                or not torch.is_inference_mode_enabled()
+                or hidden_states.ndim != 3 or hidden_states.device.type != 'cuda'
+                or hidden_states.dtype != torch.bfloat16
+                or alpha.dtype != hidden_states.dtype or beta.dtype != hidden_states.dtype
+                or alpha.device != hidden_states.device or beta.device != hidden_states.device):
+            return original(module, hidden_states)
+
+        frequency = torch.empty_like(alpha)
+        inverse_gain = torch.empty_like(beta)
+        _kernel(premake_parameters)(alpha, beta, frequency, inverse_gain)
+        output = torch.empty_like(hidden_states)
+        _kernel(premake_activation)(hidden_states, frequency[None, :, None].expand(hidden_states.shape),
+                                    inverse_gain[None, :, None].expand(hidden_states.shape), output)
+        mode.operations['ninetoothed.snake_beta'] += 1
+        return output
+
+    activation_class.forward = forward
+
+
 class NineToothedVAEAudioMode(NineToothedVAEEncoderMode):
+    def __init__(self, *, fuse_snake_beta=False, vector_phases=False):
+        super().__init__()
+        self.fuse_snake_beta = fuse_snake_beta
+        self.vector_phases = vector_phases
+
     def __torch_dispatch__(self, func, types, args=(), kwargs=None):
         kwargs = kwargs or {}
         name = str(func)
@@ -72,6 +108,10 @@ class NineToothedVAEAudioMode(NineToothedVAEEncoderMode):
                 _kernel(depthwise_premake, kernel_size, _DTYPES[dtype],
                         stride=stride, pad_left=padding, pad_right=padding,
                         dilation=dilation, round_before_bias=True)(input, weight, bias, output)
+            elif (self.vector_phases and dtype == torch.bfloat16 and dilation == 1
+                  and stride > 1 and kernel_size % stride == 0):
+                _kernel(depthwise_transpose_premake, kernel_size, stride, padding)(input, weight, bias, output)
+                self.operations['ninetoothed.depthwise_transpose_phases'] += 1
             else:
                 divisor = math.gcd(stride, dilation)
                 for phase in range(stride):
