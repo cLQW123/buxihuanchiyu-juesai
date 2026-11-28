@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 import torch
+from diffusers.models.transformers.transformer_minimax_h3 import _apply_rotary_emb
 from infiniop.ops.minimax_h3_rope_cache.ninetoothed import rope_cache
 
 
@@ -61,6 +62,28 @@ source = Path(inspect.getsourcefile(rope_cache.application))
     'kernel': name, 'scope': 'F64 positions, BF16 output, frequency dimension16, theta10000',
     'source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(), 'cases': cases,
     'device': torch.cuda.get_device_name(0)}, indent=2))
+
+name = 'minimax_h3_apply_rope_bf16'
+library, launch = launcher(directory, name, 7)
+for tokens in (1, 17, 40374, 120018):
+    options = dict(device='cuda', dtype=torch.bfloat16)
+    qkv = torch.randn((tokens, 3, 7, 128), **options)
+    query, key = qkv[:, 0], qkv[:, 1]
+    cache = torch.randn((tokens, 96), **options)
+    positions = torch.randperm(tokens, device='cuda')
+    cos, sin = (value.repeat(1, 2) for value in cache[positions].chunk(2, dim=1))
+    query_out, key_out = (torch.empty(query.shape, **options) for _ in range(2))
+    rows = ctypes.c_int64(tokens)
+    args = [tensor_argument(tensor) for tensor in (query_out, key_out, query, key, positions, cache)]
+    status = launch(ctypes.c_void_p(torch.cuda.current_stream().cuda_stream),
+                    *(arg[0] for arg in args), TensorArgument(ctypes.addressof(rows), None, None))
+    torch.cuda.synchronize()
+    if status:
+        raise RuntimeError(f'Rounded H3 rotary launch failed at {tokens} tokens: {status}')
+    for actual, original in ((query_out, query), (key_out, key)):
+        expected = _apply_rotary_emb(original.unsqueeze(0), cos, sin)[0]
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    print('H3_APPLY_ROPE_AOT_CASE', {'tokens': tokens, 'exact': True}, flush=True)
 
 directory = root / 'build/qwen-rms'
 cases = []

@@ -28,6 +28,7 @@ def collect_runtime_policy(root, prefix):
                           ('SGCUP_H3_COMBINED_OUTPUT_COPIES', '0'),
                           ('SGCUP_H3_CONTIGUOUS_ATTENTION', '1'),
                           ('SGCUP_H3_WIDE_ATTENTION', '1'),
+                          ('SGCUP_H3_ROUNDED_ROPE', optimization_mode),
                           ('SGCUP_RELEASE_CONDITION_ENCODER', '1'),
                           ('SGCUP_DEFER_H3_LOAD', '1'),
                           ('SGCUP_FL2VA_WEIGHT_LOAD', '1'),
@@ -64,6 +65,8 @@ def collect_runtime_policy(root, prefix):
                'build/h3-adaln/minimax_h3_gated_residual_bf16.so',
                'build/qwen-rms/sgcup_qwen_rms_v140_128.so',
                'build/qwen-rms/sgcup_qwen_rms_v140_5120.so')]
+    if switches['SGCUP_H3_ROUNDED_ROPE'] == '1':
+        paths.append(root / 'build/h3-rope/minimax_h3_apply_rope_bf16.so')
     if switches['SGCUP_QWEN_QKV'] == '1':
         if Path(os.environ.get('SGCUP_QWEN_QKV_KERNEL_DIR', '/missing-sgcup-kernel-directory')).resolve() != (
                 root / 'build/qwen-qkv').resolve():

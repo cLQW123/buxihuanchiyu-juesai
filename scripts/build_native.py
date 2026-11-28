@@ -79,6 +79,7 @@ import ninetoothed as nt
 from infiniop.ops.qwen_rms_norm.ninetoothed.qwen_rms_norm import premake as rms
 from infiniop.ops.matmul.ninetoothed.vae_linear import premake as linear
 from infiniop.ops.minimax_h3_rope_cache.ninetoothed.rope_cache import premake as rope
+from infiniop.ops.minimax_h3_rope_cache.ninetoothed.apply_rope import premake as apply_rope
 for width in (128,5120):
     output=build/'qwen-rms'
     output.mkdir(exist_ok=True)
@@ -93,6 +94,8 @@ output.mkdir(exist_ok=True)
 nt.make(*rope(rope_freq_dim=16,rope_theta=10000.0,position_dtype=nt.float64,dtype=nt.bfloat16),
         caller='cuda',kernel_name='minimax_h3_rope_cache_16_10000_F64_BF16_v65',
         output_dir=output,num_warps=4,num_stages=1)
+nt.make(*apply_rope(), caller="cuda", kernel_name="minimax_h3_apply_rope_bf16",
+        output_dir=output, num_warps=4, num_stages=1)
 from infiniop.ops.minimax_h3_adaln.ninetoothed.adaln import premake as adaln
 output = build / 'h3-adaln'
 output.mkdir(exist_ok=True)

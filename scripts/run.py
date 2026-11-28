@@ -25,7 +25,7 @@ root=Path(os.environ['SGCUP_ROOT']).resolve()
 prefix=Path(os.environ['INFINI_ROOT']).resolve()
 runtime_policy=collect_runtime_policy(root,prefix)
 for name in ('SGCUP_H3_CONTIGUOUS_ATTENTION', 'SGCUP_H3_WIDE_ATTENTION',
-             'SGCUP_H3_COMBINED_OUTPUT_COPIES', 'SGCUP_FL2VA_WEIGHT_LOAD',
+             'SGCUP_H3_COMBINED_OUTPUT_COPIES', 'SGCUP_H3_ROUNDED_ROPE', 'SGCUP_FL2VA_WEIGHT_LOAD',
              'SGCUP_QWEN_QKV'):
     os.environ.setdefault(name, runtime_policy['switches'][name])
 evidence=Path(os.environ.get('SGCUP_RUN_EVIDENCE',root/'outputs/latest'))

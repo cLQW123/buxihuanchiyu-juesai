@@ -221,16 +221,17 @@ index 00000000..7450b849
 +
 +} // namespace infinilm::models::minimax_h3::adaln
 diff --git a/csrc/models/minimax_h3/minimax_h3_transformer.cpp b/csrc/models/minimax_h3/minimax_h3_transformer.cpp
-index 9850a1cb..2e5ae427 100644
+index 9850a1cb..4d9d931d 100644
 --- a/csrc/models/minimax_h3/minimax_h3_transformer.cpp
 +++ b/csrc/models/minimax_h3/minimax_h3_transformer.cpp
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,6 @@
  #include "minimax_h3_transformer.hpp"
 +#include "adaln_ninetoothed.hpp"
++#include "rope_ninetoothed.hpp"
  
  #include "../../global_state/global_state.hpp"
  #include "../models_registry.hpp"
-@@ -33,6 +34,17 @@ namespace {
+@@ -33,6 +35,17 @@ namespace {
  
  constexpr size_t H3_MODALITY_COUNT = 3;
  
@@ -248,7 +249,7 @@ index 9850a1cb..2e5ae427 100644
  infinicore::Tensor cast_to(const infinicore::Tensor &input,
                             const infinicore::DataType &dtype) {
      if (input->dtype() == dtype) {
-@@ -122,7 +134,8 @@ infinicore::Tensor MiniMaxH3Attention::forward(
+@@ -122,7 +135,8 @@ infinicore::Tensor MiniMaxH3Attention::forward(
      const infinicore::Tensor &hidden_states,
      const std::shared_ptr<infinicore::nn::RoPE> &rope,
      const std::optional<infinicore::Tensor> &position_ids,
@@ -258,7 +259,45 @@ index 9850a1cb..2e5ae427 100644
      if (hidden_states->shape().size() != 3) {
          throw std::runtime_error(
              "MiniMaxH3Attention: hidden_states must be [batch, seq, hidden]");
-@@ -185,21 +198,13 @@ infinicore::Tensor MiniMaxH3Attention::forward(
+@@ -156,18 +170,25 @@ infinicore::Tensor MiniMaxH3Attention::forward(
+             throw std::runtime_error("MiniMaxH3Attention: rotary cache width is "
+                                      "incompatible with three-axis RoPE");
+         }
+-        const size_t half_rotary_dim = rotary_dim / 2;
+-        const int section = static_cast<int>(rotary_dim / (2 * H3_MODALITY_COUNT));
+-        auto cos = cache->narrow({{1, 0, half_rotary_dim}});
+-        auto sin = cache->narrow({{1, half_rotary_dim, half_rotary_dim}});
+-        auto query_flat = query->squeeze(0)->view({sequence_length, num_heads_ * head_dim_});
+-        auto key_flat = key->squeeze(0)->view({sequence_length, num_heads_ * head_dim_});
+-        std::tie(query_flat, key_flat) = infinicore::op::mrope(
+-            query_flat, key_flat, cos, sin, position_ids.value(),
+-            static_cast<int>(head_dim_), static_cast<int>(rotary_dim), section,
+-            section, section, false);
+-        query = query_flat->view({batch_size, sequence_length, num_heads_, head_dim_});
+-        key = key_flat->view({batch_size, sequence_length, num_heads_, head_dim_});
++        if (h3_rope::enabled(query, position_ids.value(), cache)) {
++            auto [rotated_query, rotated_key] = h3_rope::apply(
++                query->squeeze(0), key->squeeze(0), position_ids.value(), cache);
++            query = rotated_query->unsqueeze(0);
++            key = rotated_key->unsqueeze(0);
++        } else {
++            const size_t half_rotary_dim = rotary_dim / 2;
++            const int section = static_cast<int>(rotary_dim / (2 * H3_MODALITY_COUNT));
++            auto cos = cache->narrow({{1, 0, half_rotary_dim}});
++            auto sin = cache->narrow({{1, half_rotary_dim, half_rotary_dim}});
++            auto query_flat = query->squeeze(0)->view({sequence_length, num_heads_ * head_dim_});
++            auto key_flat = key->squeeze(0)->view({sequence_length, num_heads_ * head_dim_});
++            std::tie(query_flat, key_flat) = infinicore::op::mrope(
++                query_flat, key_flat, cos, sin, position_ids.value(),
++                static_cast<int>(head_dim_), static_cast<int>(rotary_dim), section,
++                section, section, false);
++            query = query_flat->view({batch_size, sequence_length, num_heads_, head_dim_});
++            key = key_flat->view({batch_size, sequence_length, num_heads_, head_dim_});
++        }
+     } else if (rope != nullptr) {
+         if (!position_ids.has_value()) {
+             throw std::runtime_error(
+@@ -185,21 +206,13 @@ infinicore::Tensor MiniMaxH3Attention::forward(
      }
      infinicore::Tensor output;
      if (query->device().getType() == infinicore::Device::Type::HYGON) {
@@ -286,7 +325,7 @@ index 9850a1cb..2e5ae427 100644
      } else {
          output = infinicore::op::mha(query, key, value, std::nullopt, scale_, false);
      }
-@@ -351,28 +356,36 @@ infinicore::Tensor MiniMaxH3TransformerBlock::forward(
+@@ -351,28 +364,36 @@ infinicore::Tensor MiniMaxH3TransformerBlock::forward(
      const infinicore::Tensor &adaln_indices,
      const std::shared_ptr<infinicore::nn::RoPE> &rope,
      const infinicore::Tensor &position_ids,
@@ -342,7 +381,7 @@ index 9850a1cb..2e5ae427 100644
  }
  
  MiniMaxH3TimeEmbedder::MiniMaxH3TimeEmbedder(size_t input_dim,
-@@ -428,6 +441,11 @@ MiniMaxH3OutputNorm::forward(const infinicore::Tensor &hidden_states,
+@@ -428,6 +449,11 @@ MiniMaxH3OutputNorm::forward(const infinicore::Tensor &hidden_states,
                               const infinicore::Tensor &timestep_indices) const {
      auto activated = cast_to(infinicore::op::silu(temb), dtype_);
      auto modulation = linear_forward(linear_, activated);
@@ -354,7 +393,7 @@ index 9850a1cb..2e5ae427 100644
      auto token_modulation = gather_rows(modulation, timestep_indices)->unsqueeze(0);
      auto shift = token_modulation->narrow({{2, 0, hidden_size_}});
      auto scale = token_modulation->narrow({{2, hidden_size_, hidden_size_}});
-@@ -557,12 +575,11 @@ InfinilmModel::Output MiniMaxH3Transformer::forward(const Input &input) const {
+@@ -557,12 +583,11 @@ InfinilmModel::Output MiniMaxH3Transformer::forward(const Input &input) const {
  
      auto hidden_states = infinicore::Tensor::zeros(
          {1, sequence_length, hidden_size_}, dtype_, text_embeds->device());
@@ -372,7 +411,7 @@ index 9850a1cb..2e5ae427 100644
  
      auto temb = time_embedder_->forward(input.timestep.value());
      auto timestep_indices = input.timestep_indices.value();
-@@ -571,11 +588,15 @@ InfinilmModel::Output MiniMaxH3Transformer::forward(const Input &input) const {
+@@ -571,11 +596,15 @@ InfinilmModel::Output MiniMaxH3Transformer::forward(const Input &input) const {
      auto timestep_indices_x3 = infinicore::op::add(timestep_indices_x2, timestep_indices);
      auto adaln_indices = infinicore::op::add(timestep_indices_x3, token_tags);
      auto rope_positions = has_rotary_cache ? position_ids : position_ids->permute({1, 0});
@@ -413,6 +452,89 @@ index aeb3f5d7..666b6843 100644
  
  private:
      size_t hidden_size_;
+diff --git a/csrc/models/minimax_h3/rope_ninetoothed.hpp b/csrc/models/minimax_h3/rope_ninetoothed.hpp
+new file mode 100644
+index 00000000..c76ee35d
+--- /dev/null
++++ b/csrc/models/minimax_h3/rope_ninetoothed.hpp
+@@ -0,0 +1,77 @@
++#pragma once
++
++#include <infinicore/context/context.hpp>
++#include <infinicore/tensor.hpp>
++
++#include <cstdint>
++#include <cstdlib>
++#include <dlfcn.h>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <utility>
++
++namespace infinilm::models::minimax_h3::h3_rope {
++
++inline bool enabled(const infinicore::Tensor &query, const infinicore::Tensor &positions,
++                    const infinicore::Tensor &cache) {
++    const char *mode = std::getenv("SGCUP_H3_ROUNDED_ROPE");
++    // The Hygon AOT launch flattens the 8-token by 2-head tiles into a single grid.
++    const auto tile_rows = (query->size(1) + 7) / 8;
++    const auto tile_heads = (query->size(2) + 1) / 2;
++    return mode && std::string_view(mode) == "1"
++        && query->device().getType() == infinicore::Device::Type::HYGON
++        && query->dtype() == infinicore::DataType::BF16 && query->size(3) == 128
++        && cache->dtype() == infinicore::DataType::BF16 && cache->size(1) == 96
++        && positions->ndim() == 1 && positions->dtype() == infinicore::DataType::I64
++        && positions->size(0) == query->size(1)
++        && tile_heads != 0 && tile_rows <= 65535 / tile_heads;
++}
++
++inline std::pair<infinicore::Tensor, infinicore::Tensor>
++apply(const infinicore::Tensor &query, const infinicore::Tensor &key,
++      const infinicore::Tensor &positions, const infinicore::Tensor &cache) {
++    struct TensorArgument {
++        const void *data;
++        const uint64_t *shape;
++        const int64_t *strides;
++    };
++    using Launch = int (*)(void *, TensorArgument, TensorArgument, TensorArgument,
++                           TensorArgument, TensorArgument, TensorArgument, TensorArgument);
++    static const auto launch = [] {
++        const char *directory = std::getenv("SGCUP_H3_ROPE_KERNEL_DIR");
++        if (!directory) {
++            throw std::runtime_error("SGCUP_H3_ROPE_KERNEL_DIR is required for NineToothed H3 RoPE");
++        }
++        const auto path = std::string(directory) + "/minimax_h3_apply_rope_bf16.so";
++        void *library = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
++        if (!library) {
++            throw std::runtime_error(dlerror());
++        }
++        auto entry = reinterpret_cast<Launch>(dlsym(library, "launch_minimax_h3_apply_rope_bf16"));
++        if (!entry) {
++            throw std::runtime_error(dlerror());
++        }
++        return entry;
++    }();
++
++    auto query_out = infinicore::Tensor::empty(query->shape(), query->dtype(), query->device());
++    auto key_out = infinicore::Tensor::empty(key->shape(), key->dtype(), key->device());
++    if (query_out->numel() == 0) {
++        return {query_out, key_out};
++    }
++    auto argument = [](const infinicore::Tensor &tensor) -> TensorArgument {
++        return {tensor->data(), tensor->shape().data(), tensor->strides().data()};
++    };
++    int64_t rows = cache->size(0);
++    infinicore::context::setDevice(query->device());
++    const auto status = launch(infinicore::context::getStream(), argument(query_out), argument(key_out),
++                               argument(query), argument(key), argument(positions), argument(cache),
++                               {&rows, nullptr, nullptr});
++    if (status != 0) {
++        throw std::runtime_error("NineToothed H3 RoPE launch failed: " + std::to_string(status));
++    }
++    return {query_out, key_out};
++}
++
++} // namespace infinilm::models::minimax_h3::h3_rope
 diff --git a/csrc/models/qwen3_vl/qwen3_vl_attention.cpp b/csrc/models/qwen3_vl/qwen3_vl_attention.cpp
 index 3da1953e..065dcf25 100644
 --- a/csrc/models/qwen3_vl/qwen3_vl_attention.cpp
