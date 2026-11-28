@@ -4,7 +4,8 @@ import ninetoothed.language as ntl
 
 
 def arrangement(query_out, key_out, query, key, positions, cache, cache_rows):
-    return query_out.tile((8, 2, 128)), key_out.tile((8, 2, 128)), query, key, positions, cache, cache_rows
+    tile = (16, 2, 128)
+    return query_out.tile(tile), key_out.tile(tile), query, key, positions, cache, cache_rows
 
 
 def application(query_out, key_out, query, key, positions, cache, cache_rows):
@@ -14,15 +15,17 @@ def application(query_out, key_out, query, key, positions, cache, cache_rows):
     position = positions[row]
     position = ntl.where((position >= 0) & (position < cache_rows), position, 0)
     # The packed cache holds 48 cosines followed by 48 sines per row.
-    frequency = channel % 48
+    frequency = ntl.where(channel < 48, channel, channel - 48)
     cosine = ntl.cast(cache[position, frequency], ntl.float32)
     sine = ntl.cast(cache[position, frequency + 48], ntl.float32)
-    partner = (channel + 48) % 96
-    sign = ntl.where(channel < 48, -1.0, 1.0)
+    partner = ntl.where(channel < 48, channel + 48, channel - 48)
+    negative = channel < 48
     q = query[row, head, channel]
     k = key[row, head, channel]
-    paired_q = ntl.cast(query[row, head, partner], ntl.float32) * sign
-    paired_k = ntl.cast(key[row, head, partner], ntl.float32) * sign
+    q_partner = ntl.cast(query[row, head, partner], ntl.float32)
+    k_partner = ntl.cast(key[row, head, partner], ntl.float32)
+    paired_q = ntl.where(negative, -q_partner, q_partner)
+    paired_k = ntl.where(negative, -k_partner, k_partner)
     # The reference rounds each product before adding the rotated terms.
     q_cos = (ntl.cast(q, ntl.float32) * cosine).to(query.dtype)
     q_sin = (paired_q * sine).to(query.dtype)
