@@ -94,8 +94,16 @@ output.mkdir(exist_ok=True)
 nt.make(*rope(rope_freq_dim=16,rope_theta=10000.0,position_dtype=nt.float64,dtype=nt.bfloat16),
         caller='cuda',kernel_name='minimax_h3_rope_cache_16_10000_F64_BF16_v65',
         output_dir=output,num_warps=4,num_stages=1)
-nt.make(*apply_rope(), caller="cuda", kernel_name="minimax_h3_apply_rope_bf16",
-        output_dir=output, num_warps=4, num_stages=1)
+variant_profile = os.environ.get("NINETOOTHED_AOT_VARIANT_PROFILE")
+try:
+    os.environ["NINETOOTHED_AOT_VARIANT_PROFILE"] = "contiguous"
+    nt.make(*apply_rope(), caller="cuda", kernel_name="minimax_h3_apply_rope_bf16",
+            output_dir=output, num_warps=4, num_stages=1)
+finally:
+    if variant_profile is None:
+        os.environ.pop("NINETOOTHED_AOT_VARIANT_PROFILE", None)
+    else:
+        os.environ["NINETOOTHED_AOT_VARIANT_PROFILE"] = variant_profile
 from infiniop.ops.minimax_h3_adaln.ninetoothed.adaln import premake as adaln
 output = build / 'h3-adaln'
 output.mkdir(exist_ok=True)

@@ -65,10 +65,11 @@ source = Path(inspect.getsourcefile(rope_cache.application))
 
 name = 'minimax_h3_apply_rope_bf16'
 library, launch = launcher(directory, name, 7)
-for tokens in (1, 17, 40374, 120018):
+for tokens, strided in ((1, False), (17, False), (17, True), (40374, False), (120018, False)):
     options = dict(device='cuda', dtype=torch.bfloat16)
-    qkv = torch.randn((tokens, 3, 7, 128), **options)
-    query, key = qkv[:, 0], qkv[:, 1]
+    qkv = torch.randn((tokens, 3, 7, 256 if strided else 128), **options)
+    step = 2 if strided else 1
+    query, key = qkv[:, 0, :, ::step], qkv[:, 1, :, ::step]
     cache = torch.randn((tokens, 96), **options)
     positions = torch.randperm(tokens, device='cuda')
     cos, sin = (value.repeat(1, 2) for value in cache[positions].chunk(2, dim=1))
@@ -83,7 +84,7 @@ for tokens in (1, 17, 40374, 120018):
     for actual, original in ((query_out, query), (key_out, key)):
         expected = _apply_rotary_emb(original.unsqueeze(0), cos, sin)[0]
         torch.testing.assert_close(actual, expected, rtol=0, atol=0)
-    print('H3_APPLY_ROPE_AOT_CASE', {'tokens': tokens, 'exact': True}, flush=True)
+    print('H3_APPLY_ROPE_AOT_CASE', {'tokens': tokens, 'strided': strided, 'exact': True}, flush=True)
 
 directory = root / 'build/qwen-rms'
 cases = []
