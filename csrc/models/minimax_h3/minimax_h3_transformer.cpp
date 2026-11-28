@@ -1,5 +1,6 @@
 #include "minimax_h3_transformer.hpp"
 #include "adaln_ninetoothed.hpp"
+#include "rope_ninetoothed.hpp"
 
 #include "../../global_state/global_state.hpp"
 #include "../models_registry.hpp"
@@ -169,18 +170,25 @@ infinicore::Tensor MiniMaxH3Attention::forward(
             throw std::runtime_error("MiniMaxH3Attention: rotary cache width is "
                                      "incompatible with three-axis RoPE");
         }
-        const size_t half_rotary_dim = rotary_dim / 2;
-        const int section = static_cast<int>(rotary_dim / (2 * H3_MODALITY_COUNT));
-        auto cos = cache->narrow({{1, 0, half_rotary_dim}});
-        auto sin = cache->narrow({{1, half_rotary_dim, half_rotary_dim}});
-        auto query_flat = query->squeeze(0)->view({sequence_length, num_heads_ * head_dim_});
-        auto key_flat = key->squeeze(0)->view({sequence_length, num_heads_ * head_dim_});
-        std::tie(query_flat, key_flat) = infinicore::op::mrope(
-            query_flat, key_flat, cos, sin, position_ids.value(),
-            static_cast<int>(head_dim_), static_cast<int>(rotary_dim), section,
-            section, section, false);
-        query = query_flat->view({batch_size, sequence_length, num_heads_, head_dim_});
-        key = key_flat->view({batch_size, sequence_length, num_heads_, head_dim_});
+        if (h3_rope::enabled(query, position_ids.value(), cache)) {
+            auto [rotated_query, rotated_key] = h3_rope::apply(
+                query->squeeze(0), key->squeeze(0), position_ids.value(), cache);
+            query = rotated_query->unsqueeze(0);
+            key = rotated_key->unsqueeze(0);
+        } else {
+            const size_t half_rotary_dim = rotary_dim / 2;
+            const int section = static_cast<int>(rotary_dim / (2 * H3_MODALITY_COUNT));
+            auto cos = cache->narrow({{1, 0, half_rotary_dim}});
+            auto sin = cache->narrow({{1, half_rotary_dim, half_rotary_dim}});
+            auto query_flat = query->squeeze(0)->view({sequence_length, num_heads_ * head_dim_});
+            auto key_flat = key->squeeze(0)->view({sequence_length, num_heads_ * head_dim_});
+            std::tie(query_flat, key_flat) = infinicore::op::mrope(
+                query_flat, key_flat, cos, sin, position_ids.value(),
+                static_cast<int>(head_dim_), static_cast<int>(rotary_dim), section,
+                section, section, false);
+            query = query_flat->view({batch_size, sequence_length, num_heads_, head_dim_});
+            key = key_flat->view({batch_size, sequence_length, num_heads_, head_dim_});
+        }
     } else if (rope != nullptr) {
         if (!position_ids.has_value()) {
             throw std::runtime_error(
