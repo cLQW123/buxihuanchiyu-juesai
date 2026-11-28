@@ -43,4 +43,8 @@ python "$sgcup_root/scripts/validate_adaln.py"
 source "$sgcup_root/scripts/env.sh"
 python "$sgcup_root/scripts/validate_runtime.py"
 python "$sgcup_root/scripts/validate_boundaries.py"
+if test -n "${MODEL_PATH:-}"; then
+    python "$sgcup_root/scripts/validate_audio_vae_cache.py" --model-path "$MODEL_PATH" \
+        --compile-from-config --all-video-frames --output "$sgcup_root/build/audio-vae-cache.json"
+fi
 printf '%s\n' SGCUP_CLEAN_BUILD_COMPLETED
