@@ -16,8 +16,8 @@ namespace infinilm::models::minimax_h3::h3_rope {
 inline bool enabled(const infinicore::Tensor &query, const infinicore::Tensor &positions,
                     const infinicore::Tensor &cache) {
     const char *mode = std::getenv("SGCUP_H3_ROUNDED_ROPE");
-    // The Hygon AOT launch flattens the 8-token by 2-head tiles into a single grid.
-    const auto tile_rows = (query->size(1) + 7) / 8;
+    // The Hygon AOT launch flattens the 16-token by 2-head tiles into a single grid.
+    const auto tile_rows = (query->size(1) + 15) / 16;
     const auto tile_heads = (query->size(2) + 1) / 2;
     return mode && std::string_view(mode) == "1"
         && query->device().getType() == infinicore::Device::Type::HYGON
