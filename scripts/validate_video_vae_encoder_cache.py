@@ -8,6 +8,7 @@ from time import perf_counter
 import torch
 import triton
 from diffusers import AutoencoderKLMiniMaxH3
+from diffusers.models.autoencoders.vae import DiagonalGaussianDistribution
 from infinilm.multimodal.ninetoothed_vae_encoder import NineToothedVAEEncoderMode
 from infinilm.multimodal.ninetoothed_vae_tiles import encoder_tile_batches, install_encoder_tile_dispatch
 
@@ -28,6 +29,40 @@ def measure(operation):
     return output, {"seconds": seconds, "compiler": compiler, "operations": dict(mode.operations)}
 
 
+def encoder_from_config(model):
+    config = AutoencoderKLMiniMaxH3.load_config(model, local_files_only=True)
+    with torch.device("meta"):
+        vae = AutoencoderKLMiniMaxH3.from_config(config)
+    vae.eval().requires_grad_(False)
+    for module in (vae.encoder, vae.quant_conv):
+        module.to(dtype=torch.bfloat16).to_empty(device="cuda")
+        for tensor in (*module.parameters(), *module.buffers()):
+            tensor.zero_()
+    return vae
+
+
+def compile_encoder_tail(vae):
+    ratio = vae.spatial_compression_ratio
+    height = vae.tile_sample_min_height // ratio
+    width = vae.tile_sample_min_width // ratio
+    channels = vae.quant_conv.out_channels
+    tile = torch.zeros((1, channels, 1, height, width), dtype=torch.bfloat16, device="cuda")
+    for axis, length, minimum in (
+        (-2, height, vae.tile_sample_min_overlap_height),
+        (-1, width, vae.tile_sample_min_overlap_width),
+    ):
+        for extent in range(max(1, minimum // ratio), length):
+            vae._blend(tile, tile, extent, dim=axis)
+
+    # The compiler specializes by divisibility up to 16. Exercise each
+    # alignment of the latent dimensions and their product.
+    for latent_height in (2, 4, 8, 16):
+        for latent_width in (2, 4, 8, 16):
+            moments = torch.zeros((1, channels, 1, latent_height, latent_width),
+                                  dtype=tile.dtype, device=tile.device)
+            DiagonalGaussianDistribution(moments)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-path", type=Path, required=True)
@@ -38,11 +73,10 @@ def main():
     args = parser.parse_args()
     model = args.model_path / "vae"
     if args.compile_from_config:
-        config = AutoencoderKLMiniMaxH3.load_config(model, local_files_only=True)
-        vae = AutoencoderKLMiniMaxH3.from_config(config)
+        vae = encoder_from_config(model)
     else:
         vae = AutoencoderKLMiniMaxH3.from_pretrained(model, dtype=torch.bfloat16, local_files_only=True)
-    vae.to(device="cuda", dtype=torch.bfloat16).eval().requires_grad_(False)
+        vae.to(device="cuda", dtype=torch.bfloat16).eval().requires_grad_(False)
     cases = []
     with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
         if args.compile_from_config:
@@ -53,6 +87,8 @@ def main():
                 _, record = measure(lambda: vae.quant_conv(vae.encoder(pixels)))
                 cases.append({"tile_hw": [height, width], "batch_size": batch_size,
                               "compile_from_config": True, **record})
+            _, record = measure(lambda: compile_encoder_tail(vae))
+            cases.append({"stage": "tile_blending_and_posterior", "compile_from_config": True, **record})
         else:
             vae.enable_tiling()
             install_encoder_tile_dispatch(type(vae))
