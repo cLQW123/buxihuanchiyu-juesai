@@ -33,7 +33,8 @@ def build(premake, constexpr_param_grid, caller, op_name, output_dir, *, extra_v
 
             futures.append(future)
 
-        for future in concurrent.futures.as_completed(futures):
+        # Compile in parallel and keep the declared order for the generated ABI.
+        for future in futures:
             header, param_names, combination, launch = future.result()
 
             headers.append(header)
