@@ -58,7 +58,7 @@ index 9c24a322..14f24dcb 100644
      // Graph
      m.def("is_graph_recording", &isGraphRecording, "Check if graph recording is turned on");
 diff --git a/src/infiniop/ninetoothed/build.py b/src/infiniop/ninetoothed/build.py
-index 7c4863e7..afa93a38 100644
+index 7c4863e7..79f5037d 100644
 --- a/src/infiniop/ninetoothed/build.py
 +++ b/src/infiniop/ninetoothed/build.py
 @@ -15,7 +15,7 @@ BUILD_DIRECTORY_PATH = (
@@ -70,7 +70,7 @@ index 7c4863e7..afa93a38 100644
      headers = []
      all_param_names = []
      combinations = []
-@@ -26,9 +26,7 @@ def build(premake, constexpr_param_grid, caller, op_name, output_dir):
+@@ -26,16 +26,15 @@ def build(premake, constexpr_param_grid, caller, op_name, output_dir):
      with concurrent.futures.ProcessPoolExecutor(max_workers=max_workers) as executor:
          futures = []
  
@@ -81,6 +81,15 @@ index 7c4863e7..afa93a38 100644
              future = executor.submit(
                  _make, premake, combination, caller, op_name, output_dir
              )
+ 
+             futures.append(future)
+ 
+-        for future in concurrent.futures.as_completed(futures):
++        # Compile in parallel and keep the declared order for the generated ABI.
++        for future in futures:
+             header, param_names, combination, launch = future.result()
+ 
+             headers.append(header)
 diff --git a/src/infiniop/ops/conv1d/ninetoothed/depthwise_transpose.py b/src/infiniop/ops/conv1d/ninetoothed/depthwise_transpose.py
 new file mode 100644
 index 00000000..b3e77f43
