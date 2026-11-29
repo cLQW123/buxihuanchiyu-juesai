@@ -29,6 +29,7 @@ def collect_runtime_policy(root, prefix):
                           ('SGCUP_H3_CONTIGUOUS_ATTENTION', '1'),
                           ('SGCUP_H3_WIDE_ATTENTION', '1'),
                           ('SGCUP_H3_ROUNDED_ROPE', optimization_mode),
+                          ('SGCUP_H3_TEXT_PROJECTIONS', '0'),
                           ('SGCUP_RELEASE_CONDITION_ENCODER', '1'),
                           ('SGCUP_DEFER_H3_LOAD', '1'),
                           ('SGCUP_FL2VA_WEIGHT_LOAD', '1'),
@@ -67,11 +68,16 @@ def collect_runtime_policy(root, prefix):
                'build/qwen-rms/sgcup_qwen_rms_v140_5120.so')]
     if switches['SGCUP_H3_ROUNDED_ROPE'] == '1':
         paths.append(root / 'build/h3-rope/minimax_h3_apply_rope_bf16.so')
-    if switches['SGCUP_QWEN_QKV'] == '1':
+    if switches['SGCUP_QWEN_QKV'] == '1' or switches['SGCUP_H3_TEXT_PROJECTIONS'] == '1':
         if Path(os.environ.get('SGCUP_QWEN_QKV_KERNEL_DIR', '/missing-sgcup-kernel-directory')).resolve() != (
                 root / 'build/qwen-qkv').resolve():
             raise RuntimeError('SGCUP_QWEN_QKV_KERNEL_DIR must select this source build')
         paths.append(root / 'build/qwen-qkv/sgcup_qwen_qkv_bf16.so')
+    if switches['SGCUP_H3_TEXT_PROJECTIONS'] == '1':
+        if Path(os.environ.get('SGCUP_H3_TEXT_KERNEL_DIR', '/missing-sgcup-kernel-directory')).resolve() != (
+                root / 'build/h3-text').resolve():
+            raise RuntimeError('SGCUP_H3_TEXT_KERNEL_DIR must select this source build')
+        paths.append(root / 'build/h3-text/sgcup_h3_context_bf16.so')
     generated = root / 'Projects/InfiniCore/build/ninetoothed'
     for name in ('flash_attention_0_128_0_0_2_INFINI_DTYPE_BF16_64_32.so',
                  'flash_attention_bf16_bshd_64_32_contiguous.so'):
@@ -103,6 +109,8 @@ def collect_runtime_policy(root, prefix):
             'tensor_parallel_linear': 'original InfiniCore GEMM followed by allreduce',
             'condition_qkv': ('NineToothed BF16 projection with FP32 accumulation'
                               if switches['SGCUP_QWEN_QKV'] == '1' else 'original InfiniCore GEMM'),
+            'h3_text_projections': ('NineToothed BF16 context and refiner QKV with FP32 accumulation'
+                                    if switches['SGCUP_H3_TEXT_PROJECTIONS'] == '1' else 'original InfiniCore GEMM'),
             'optional_fp32_matmul': 'disabled',
             'pythonpath': os.environ.get('PYTHONPATH', '').split(os.pathsep),
             'libraries': libraries}

@@ -1,4 +1,4 @@
-"""Validate the generated rotary and Qwen RMS AOT libraries before inference."""
+"""Validate the generated rotary, text projection and Qwen RMS AOT libraries."""
 import ctypes
 import hashlib
 import inspect
@@ -108,4 +108,33 @@ for width in (128, 5120):
                       'max_abs_error': (output.float() - reference.float()).abs().max().item()})
         print('QWEN_RMS_AOT_CASE', cases[-1], flush=True)
 (directory / 'validation.json').write_text(json.dumps({'cases': cases}, indent=2))
+
+for directory, name, in_features, out_features, biased in (
+        ('h3-text', 'sgcup_h3_context_bf16', 5120, 5376, True),
+        ('qwen-qkv', 'sgcup_qwen_qkv_bf16', 5376, 2688, False),
+):
+    library, launch = launcher(root / 'build' / directory, name, 5)
+    for tokens, features, columns in ((17, 95, 67), (322, in_features, out_features)):
+        options = dict(device='cuda', dtype=torch.bfloat16)
+        x = torch.randn((tokens, features), **options)
+        weight = torch.randn((columns, features), **options) * (features ** -0.5)
+        bias = torch.randn(columns, **options) if biased else None
+        reference = torch.nn.functional.linear(x.float(), weight.float(),
+                                               bias.float() if biased else None).bfloat16()
+        outputs = [torch.empty_like(reference), torch.empty_like(reference)]
+        for output in outputs:
+            launch_bias = bias if biased else output.view(-1)[:columns]
+            args = [tensor_argument(tensor) for tensor in (x, weight.T, output, launch_bias)]
+            status = launch(ctypes.c_void_p(torch.cuda.current_stream().cuda_stream),
+                            *(arg[0] for arg in args), unused)
+            if status:
+                raise RuntimeError(f'NineToothed projection {name} failed: {status}')
+        torch.cuda.synchronize()
+        torch.testing.assert_close(outputs[0], outputs[1], rtol=0, atol=0)
+        torch.testing.assert_close(outputs[0], reference, rtol=0.008, atol=0.002)
+        print('H3_TEXT_AOT_CASE', json.dumps({
+            'name': name, 'mnk': [tokens, columns, features], 'bias': biased,
+            'repeat_exact': True, 'pass': True,
+            'max_abs_error': (outputs[0].float() - reference.float()).abs().max().item(),
+        }), flush=True)
 print('REBUILT_AOT_VALIDATION_PASSED', flush=True)

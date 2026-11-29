@@ -11,7 +11,7 @@
     "InfiniLM": {
       "url": "https://github.com/cLQW123/buxihuanchiyu",
       "branch": "finals-infinilm",
-      "commit": "a318364f3475a0b9cd5100fcb236e4c1a4a6e452",
+      "commit": "3fc5c8728107f93ed2ff166d09cf8b13faf57254",
       "base_commit": "65deb91f840ebaef752d028fad2f3217ce0950f4",
       "preliminary_commit": "71a34004bf93ed11a6fc3ec060b6543021dbe7aa"
     },

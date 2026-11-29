@@ -89,6 +89,10 @@ output = build / 'qwen-qkv'
 output.mkdir(exist_ok=True)
 nt.make(*linear(0, rows=32, columns=64), caller='cuda', kernel_name='sgcup_qwen_qkv_bf16',
         output_dir=output, num_warps=4, num_stages=1)
+output = build / 'h3-text'
+output.mkdir(exist_ok=True)
+nt.make(*linear(1, rows=32, columns=64), caller='cuda', kernel_name='sgcup_h3_context_bf16',
+        output_dir=output, num_warps=4, num_stages=1)
 output=build/'h3-rope'
 output.mkdir(exist_ok=True)
 nt.make(*rope(rope_freq_dim=16,rope_theta=10000.0,position_dtype=nt.float64,dtype=nt.bfloat16),
