@@ -3,6 +3,7 @@
 #include "rope_ninetoothed.hpp"
 
 #include "../../global_state/global_state.hpp"
+#include "../../layers/ninetoothed_bf16_linear.hpp"
 #include "../models_registry.hpp"
 
 #include <infinicore/ops/add.hpp>
@@ -26,6 +27,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -34,6 +36,15 @@ namespace infinilm::models::minimax_h3 {
 namespace {
 
 constexpr size_t H3_MODALITY_COUNT = 3;
+
+bool use_ninetoothed_text_projection(const infinicore::Tensor &input) {
+    const char *setting = std::getenv("SGCUP_H3_TEXT_PROJECTIONS");
+    return setting && std::string_view(setting) == "1"
+        && input->device().getType() == infinicore::Device::Type::HYGON
+        && input->dtype() == infinicore::DataType::BF16
+        && input->size(0) != 0 && input->size(1) != 0
+        && !infinilm::global_state::get_infinilm_config().pre_transpose;
+}
 
 infinicore::Tensor flash_lengths(size_t batch, size_t sequence, const infinicore::Device &device) {
     if (sequence > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
@@ -136,7 +147,8 @@ infinicore::Tensor MiniMaxH3Attention::forward(
     const std::shared_ptr<infinicore::nn::RoPE> &rope,
     const std::optional<infinicore::Tensor> &position_ids,
     const std::optional<infinicore::Tensor> &rotary_cos_sin_cache,
-    const infinicore::Tensor &attention_lengths) const {
+    const infinicore::Tensor &attention_lengths,
+    bool text_refiner) const {
     if (hidden_states->shape().size() != 3) {
         throw std::runtime_error(
             "MiniMaxH3Attention: hidden_states must be [batch, seq, hidden]");
@@ -145,7 +157,10 @@ infinicore::Tensor MiniMaxH3Attention::forward(
     const size_t sequence_length = hidden_states->size(1);
 
     auto hidden_states_mutable = hidden_states;
-    auto [query, key, value] = qkv_proj_->forward_split(hidden_states_mutable);
+    using namespace infinilm::layers::ninetoothed_bf16;
+    auto [query, key, value] = text_refiner && use_ninetoothed_text_projection(hidden_states)
+        ? qkv_proj_->split_output(linear<qkv>(hidden_states, qkv_proj_->weight()))
+        : qkv_proj_->forward_split(hidden_states_mutable);
     query = query->view({batch_size * sequence_length, num_heads_, head_dim_});
     key = key->view({batch_size * sequence_length, num_heads_, head_dim_});
     value = value->view({batch_size, sequence_length, num_heads_, head_dim_});
@@ -281,7 +296,8 @@ MiniMaxH3TokenRefinerBlock::MiniMaxH3TokenRefinerBlock(
 
 infinicore::Tensor MiniMaxH3TokenRefinerBlock::forward(
     const infinicore::Tensor &hidden_states) const {
-    auto attention_output = attn_->forward(norm1_->forward(hidden_states));
+    auto attention_output = attn_->forward(norm1_->forward(hidden_states), nullptr,
+                                            std::nullopt, std::nullopt, {}, true);
     auto output = infinicore::op::add(hidden_states, attention_output);
     auto mlp_output = ff_->forward(norm2_->forward(output));
     return infinicore::op::add(output, mlp_output);
@@ -578,7 +594,10 @@ InfinilmModel::Output MiniMaxH3Transformer::forward(const Input &input) const {
     auto text_input = cast_to(encoder_hidden_states, dtype_);
     auto video_embeds = cast_to(linear_forward(proj_in_, video_input), dtype_);
     auto audio_embeds = cast_to(linear_forward(audio_proj_in_, audio_input), dtype_);
-    auto context_embeds = linear_forward(context_embedder_, text_input);
+    using namespace infinilm::layers::ninetoothed_bf16;
+    auto context_embeds = use_ninetoothed_text_projection(text_input)
+        ? linear<h3_context>(text_input, context_embedder_->weight(), context_embedder_->bias())
+        : linear_forward(context_embedder_, text_input);
     auto text_embeds = token_refiner_->forward(context_embeds);
 
     auto hidden_states = infinicore::Tensor::zeros(

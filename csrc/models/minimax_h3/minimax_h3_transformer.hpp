@@ -31,7 +31,8 @@ public:
         const std::shared_ptr<infinicore::nn::RoPE> &rope = nullptr,
         const std::optional<infinicore::Tensor> &position_ids = std::nullopt,
         const std::optional<infinicore::Tensor> &rotary_cos_sin_cache = std::nullopt,
-        const infinicore::Tensor &attention_lengths = {}) const;
+        const infinicore::Tensor &attention_lengths = {},
+        bool text_refiner = false) const;
 
     void process_weights_after_loading() override;
     void reset_runtime_state() const override;
