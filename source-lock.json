@@ -29,8 +29,11 @@
       "base_commit": "82cba6cf2200919b5d12c86adbea60cbfb516040"
     }
   },
+  "published_dependency_refs": {
+    "deps-ntops": "82cba6cf2200919b5d12c86adbea60cbfb516040"
+  },
   "source_manifest": "evidence/source-manifest-finals.json",
-  "source_manifest_sha256": "553867e5324d8c6f951ebe2cfa6caade05e71ed4c590cd35cde84c63cb5584f2",
+  "source_manifest_sha256": "f2c512f8dea838a62d202b8c2ff61b8a326c51a283c069b1e3059b4ae081e141",
   "source_manifest_file_count": 6244,
   "source_manifest_scope": "tracked implementation, dependency locks and documentation; source-lock and evidence excluded to avoid recursive hashes"
 }
