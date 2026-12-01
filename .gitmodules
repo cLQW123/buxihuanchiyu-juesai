@@ -1,15 +1,15 @@
 [submodule "Projects/InfiniCore"]
 	path = Projects/InfiniCore
-	url = https://github.com/cLQW123/buxihuanchiyu.git
-	branch = sgcup-infinicore-20261114
+	url = https://github.com/cLQW123/buxihuanchiyu-juesai.git
+	branch = finals-infinicore
 [submodule "Projects/InfiniLM"]
 	path = Projects/InfiniLM
-	url = https://github.com/cLQW123/buxihuanchiyu.git
-	branch = sgcup-infinilm-20261114
+	url = https://github.com/cLQW123/buxihuanchiyu-juesai.git
+	branch = finals-infinilm
 [submodule "Projects/ninetoothed"]
 	path = Projects/ninetoothed
-	url = https://github.com/cLQW123/buxihuanchiyu.git
-	branch = sgcup-ninetoothed-20261113
+	url = https://github.com/cLQW123/buxihuanchiyu-juesai.git
+	branch = finals-ninetoothed
 [submodule "Projects/ntops"]
 	path = Projects/ntops
 	url = https://github.com/InfiniTensor/ntops.git

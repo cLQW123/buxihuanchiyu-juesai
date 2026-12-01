@@ -54,6 +54,30 @@ def download_asset(item, manifest, temporary, transport):
     raise RuntimeError('All public dependency download routes failed: ' + '; '.join(failures))
 
 
+def prepare_xmake_compatibility(output, offline):
+    manifest = json.loads((ROOT / 'dependencies/xmake-compat.json').read_text())
+    directory = output / 'xmake-compat'
+    directory.mkdir(exist_ok=True)
+    for name, expected in manifest['files'].items():
+        path = directory / name
+        if not path.is_file():
+            if offline:
+                raise RuntimeError('Missing offline xmake dependency: ' + str(path))
+            temporary = path.with_suffix(path.suffix + '.partial')
+            try:
+                request = urllib.request.Request(manifest['source'] + name, headers={
+                    'User-Agent': 'sgcup-offline-dependency-preparation'})
+                with urllib.request.urlopen(request, timeout=60) as response, temporary.open('wb') as stream:
+                    shutil.copyfileobj(response, stream)
+                if digest(temporary) != expected:
+                    raise RuntimeError('Downloaded xmake dependency failed SHA256: ' + name)
+                temporary.replace(path)
+            finally:
+                temporary.unlink(missing_ok=True)
+        if digest(path) != expected:
+            raise RuntimeError('Altered offline xmake dependency: ' + str(path))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir', type=Path, default=ROOT / 'inputs')
@@ -94,6 +118,7 @@ def main():
     tool = json.loads((output / 'vendor-xmake/VENDOR_PROVENANCE.json').read_text())
     for name, item in tool['files'].items():
         assert digest(output / 'vendor-xmake' / name) == item['sha256'], name
+    prepare_xmake_compatibility(output, args.offline)
     (output / 'dependency-receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
     print('OFFLINE_DEPENDENCIES_PREPARED', len(lock['wheels']), len(vendor['files']), flush=True)
 

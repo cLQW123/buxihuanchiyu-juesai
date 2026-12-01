@@ -1,0 +1,11 @@
+[
+  {
+    "id": "public-dog-pod",
+    "text": "A dog falls asleep",
+    "seed": 42,
+    "num_frames": 124,
+    "steps": 10,
+    "height": 384,
+    "width": 576
+  }
+]
