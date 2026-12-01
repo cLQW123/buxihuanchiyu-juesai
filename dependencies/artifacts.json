@@ -1,25 +1,397 @@
 {
   "schema_version": 1,
-  "repository": "cLQW123/buxihuanchiyu",
-  "release_tag": "offline-runtime-20261114",
+  "repository": "cLQW123/buxihuanchiyu-juesai",
+  "release_tag": "finals-offline-runtime",
   "artifacts": [
     {
       "file": "sgcup-python-wheels-20261113-official040.tar",
       "bytes": 888903680,
       "sha256": "370dddba251e02da963424899811f38f1d41795237a13492580a05edb1599cd7",
-      "extract_to": "."
+      "extract_to": ".",
+      "parts": [
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part001",
+          "bytes": 16777216,
+          "sha256": "c0cb140d6165d4df9172b927197ce31a62e64ea34e08658ac340cabeb9d11325",
+          "asset_id": 815726336
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part002",
+          "bytes": 16777216,
+          "sha256": "9ea004caaca46eb31342553545240792f88dcc9c564afab17ee7c22ba50b536e",
+          "asset_id": 815726383
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part003",
+          "bytes": 16777216,
+          "sha256": "0419c28e5d35fc02dec58dee21d76a327905e8f72149821df2dd2202b576023d",
+          "asset_id": 815726480
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part004",
+          "bytes": 16777216,
+          "sha256": "c00369a5360b9382dd56cce73539730a3ff4a965848a372e370a9baebb5225e1",
+          "asset_id": 815726751
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part005",
+          "bytes": 16777216,
+          "sha256": "7fef8c06ffce38740c786e9cf663bf23fa98beec0b4cbfe1b7663535350d31dc",
+          "asset_id": 815726611
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part006",
+          "bytes": 16777216,
+          "sha256": "e46f190bc9b4cd3d7ff032fd51a1a646dd8c70230e37804e7f6fafa633928770",
+          "asset_id": 815726648
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part007",
+          "bytes": 16777216,
+          "sha256": "deb801216e559c34c812b3a4dcd533689497c9c8d6193cdedd02226556c154db",
+          "asset_id": 815726610
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part008",
+          "bytes": 16777216,
+          "sha256": "1608373e2aacc36020ff9fa503df9e2be38fc3f36671cfe0f11ec153018601c4",
+          "asset_id": 815726748
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part009",
+          "bytes": 16777216,
+          "sha256": "21db078c62926c1af2c412c54f7c5e5a90d6c6f5eea22c553beff97697060722",
+          "asset_id": 815726760
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part010",
+          "bytes": 16777216,
+          "sha256": "41c3697a7285759478fddbf6dc58f34be7920b694a11a2b1bf26f55193248961",
+          "asset_id": 815726813
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part011",
+          "bytes": 16777216,
+          "sha256": "b52bbbf1f4ee3229bfd5d569c6c1df6425cdb79f637903b6ff774db87de42c59",
+          "asset_id": 815726854
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part012",
+          "bytes": 16777216,
+          "sha256": "a2886e4db1c0bc0f1fd2cd4335dbfd26149c6d76857beb61e34ca92d7403598f",
+          "asset_id": 815726928
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part013",
+          "bytes": 16777216,
+          "sha256": "163a986a4de1f07be6741a83c4148330e4b92481f8beeb1ff654ed4f423c690d",
+          "asset_id": 815726933
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part014",
+          "bytes": 16777216,
+          "sha256": "726292ba78aa2d9cfdf7749540b9e3d7a6671dfa81f2ccb8fb293825cf8452cf",
+          "asset_id": 815726987
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part015",
+          "bytes": 16777216,
+          "sha256": "6f7302090285d8fff35deb8cb2c3de2bd52241406077e5d8815c2b0a5ec78bbf",
+          "asset_id": 815726977
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part016",
+          "bytes": 16777216,
+          "sha256": "26f5e35a3c4292022111eca221a92c91cd215729b31d6d55d1d00d34c169d7a1",
+          "asset_id": 815727003
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part017",
+          "bytes": 16777216,
+          "sha256": "7cc155c653df3c08953bb32e0083472ab2ce3b906787e030e7e3159b67a3b925",
+          "asset_id": 815727049
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part018",
+          "bytes": 16777216,
+          "sha256": "9ecac8b6c999b333ab5cbdc3455210815bc4257ead071309d0177d47f437a75a",
+          "asset_id": 815727089
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part019",
+          "bytes": 16777216,
+          "sha256": "0c42ebe05122274dce32e55789786666019c045f7a03edf316793bb33d47e8bc",
+          "asset_id": 815727106
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part020",
+          "bytes": 16777216,
+          "sha256": "b4375191b554711b24d92ee568becb97fe37634aba884395a0db65ffd7144366",
+          "asset_id": 815727193
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part021",
+          "bytes": 16777216,
+          "sha256": "eeb7b80eb25f413657be13e5a8af345362616b3b73926dd03a6b90151904656a",
+          "asset_id": 815727146
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part022",
+          "bytes": 16777216,
+          "sha256": "da04dbdaa6759adcac523ec4f2298aae0b39b2fe4f88c0fd9f60db6a94eb685c",
+          "asset_id": 815727173
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part023",
+          "bytes": 16777216,
+          "sha256": "85770e164e430d31ce456662e28794345cf4bba6a0e76ad6958de00b53d18b88",
+          "asset_id": 815727232
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part024",
+          "bytes": 16777216,
+          "sha256": "0a35895badc7574d6e83071c8d8ce519921ab1e4119e9d64c6cda4a053275fdd",
+          "asset_id": 815727264
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part025",
+          "bytes": 16777216,
+          "sha256": "befea224520ef0684def9dd1ebafdfb747bd26cd7b4f0c57f027611e7d135f79",
+          "asset_id": 815727267
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part026",
+          "bytes": 16777216,
+          "sha256": "19da3312e6efeae47d4e2159c999f05d9e2502d785872669e95c1c14b6342f5c",
+          "asset_id": 815727343
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part027",
+          "bytes": 16777216,
+          "sha256": "814405f925359203c374a47c5516bb1e7d93aea78e75c3d0bcae935a504dc92d",
+          "asset_id": 815727349
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part028",
+          "bytes": 16777216,
+          "sha256": "73169b16012531e4fb02f5b0c9bc0afd49d080950431ac26d04bb6361cff1080",
+          "asset_id": 815727347
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part029",
+          "bytes": 16777216,
+          "sha256": "8acc0eda8d684e91d6b647d215d972a4c387cb716f8b85abb5d392744ce505dd",
+          "asset_id": 815727406
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part030",
+          "bytes": 16777216,
+          "sha256": "fe8b7f9aed83febbe2ee4e551392a0b98386f97544da420b536cc435bb71e47b",
+          "asset_id": 815727453
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part031",
+          "bytes": 16777216,
+          "sha256": "d2173cc2a6775bddaa06ee038f28a23890845d4f34ee83672caf10c01c621474",
+          "asset_id": 815727541
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part032",
+          "bytes": 16777216,
+          "sha256": "87997c81703cf8aef9d79010b96486bc2fe382dbff39cccab4e28826dca3179b",
+          "asset_id": 815727587
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part033",
+          "bytes": 16777216,
+          "sha256": "fcf1d074ba22e12694d00299c9a9ff6c87557da4559b8b3ed4a7eb626d72ce1b",
+          "asset_id": 815727648
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part034",
+          "bytes": 16777216,
+          "sha256": "f82e629269b47fd784394d8a641c4480796bdac618f1ad50f51b0358f007b741",
+          "asset_id": 815727659
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part035",
+          "bytes": 16777216,
+          "sha256": "0f731a00d8e4d7871f6019108c860e7b975f0122de854394d2e559da01477a7d",
+          "asset_id": 815727627
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part036",
+          "bytes": 16777216,
+          "sha256": "4a076393328bfd4fd2d1d9bb6a841788dd3640c6e5fdee1269bb80e3ebe3b445",
+          "asset_id": 815727719
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part037",
+          "bytes": 16777216,
+          "sha256": "403a4ed84041423facec3d22bf9d341434cfb78a3686c82164023405765cd41b",
+          "asset_id": 815727733
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part038",
+          "bytes": 16777216,
+          "sha256": "7af13c474a378cc14315f62673dfd0bd2a11163d6ec599fd75bcb34c3866c94f",
+          "asset_id": 815727740
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part039",
+          "bytes": 16777216,
+          "sha256": "b3e34a93a008a8dcc9a066ae0ee8e84767a2375434a6db62ad9bdfa6224f1117",
+          "asset_id": 815727770
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part040",
+          "bytes": 16777216,
+          "sha256": "fa5fb88a6f002f84d7952f6b824853c7b7f37ad41dcdf42b3c8912e3f09905c4",
+          "asset_id": 815727799
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part041",
+          "bytes": 16777216,
+          "sha256": "e6b48a68cfeab19adb17209b5254a223233d004a46bb12bce5124aa025598b40",
+          "asset_id": 815727833
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part042",
+          "bytes": 16777216,
+          "sha256": "e5121111989edd3826b3285ae26b1f03661aa7fcb6e48919a641c395e1b7fc64",
+          "asset_id": 815727844
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part043",
+          "bytes": 16777216,
+          "sha256": "86eb2d9794cd45d5ec919ba6dcb77d05a078532d5f5a5ca8ee869801a5c9a035",
+          "asset_id": 815727916
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part044",
+          "bytes": 16777216,
+          "sha256": "181c2aff8ff56c4949c750c918846b730a75715a66e057cef3d8b9b4dd7c64d0",
+          "asset_id": 815727868
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part045",
+          "bytes": 16777216,
+          "sha256": "5af31191eb5ddc44fbc66c64a336cebbf56bc5556f42ca880c6e057f15a97084",
+          "asset_id": 815727905
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part046",
+          "bytes": 16777216,
+          "sha256": "fb4da49207bd3b8b795dabbbb76c60d29d504f547dfd6eb7129cb3d42a3a3c95",
+          "asset_id": 815727930
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part047",
+          "bytes": 16777216,
+          "sha256": "0a2f8b4a529266d74d84d7a3c2d17d86d01b2f6fd46c74e9ba72727b482869ed",
+          "asset_id": 815727951
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part048",
+          "bytes": 16777216,
+          "sha256": "73c7694c2894a75bd905d104c4c7738f56363ef4e517b93ccb7c395f7962e503",
+          "asset_id": 815727956
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part049",
+          "bytes": 16777216,
+          "sha256": "f56a31a8f56f5767f17f8af6cbd19504548ba00e0976def53190c2eccee1ba83",
+          "asset_id": 815727998
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part050",
+          "bytes": 16777216,
+          "sha256": "f13154d9607e70a1a375c6dfeefb6bbddd6be47e129bce8a8577468344638b51",
+          "asset_id": 815728062
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part051",
+          "bytes": 16777216,
+          "sha256": "72d78ea32c4788e20722daa5312c01d45be0556179c207216ec5ae07971a46fc",
+          "asset_id": 815728023
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part052",
+          "bytes": 16777216,
+          "sha256": "ff9c26c2c40497445fc562ce8de923951527048b44d80af62bc789c3a089c7e0",
+          "asset_id": 815728061
+        },
+        {
+          "file": "sgcup-python-wheels-20261113-official040.tar.part053",
+          "bytes": 16488448,
+          "sha256": "4becffba192390a998b8ca55dfa94dd3d72ca2b6276ce1ae959bdadab9d0c64b",
+          "asset_id": 815726338
+        }
+      ]
     },
     {
       "file": "sgcup-vendor-triton-3.5.1-dtk2604.tar.gz",
       "bytes": 111739914,
       "sha256": "9f3428ddb035543c79d49db1cd88cb4d19a66cdf43d659bacc88c3f6f274bcd8",
-      "extract_to": "."
+      "extract_to": ".",
+      "parts": [
+        {
+          "file": "sgcup-vendor-triton-3.5.1-dtk2604.tar.gz.part001",
+          "bytes": 16777216,
+          "sha256": "6c7d664b0ee292b4ed0eb41b9d3fcba62af14542c8f61f94405df013588ec43d",
+          "asset_id": 815728102
+        },
+        {
+          "file": "sgcup-vendor-triton-3.5.1-dtk2604.tar.gz.part002",
+          "bytes": 16777216,
+          "sha256": "881385f84bee08c2cc3eddd4ed05d3439e4274a6e4f0c0c3a364487430272298",
+          "asset_id": 815728101
+        },
+        {
+          "file": "sgcup-vendor-triton-3.5.1-dtk2604.tar.gz.part003",
+          "bytes": 16777216,
+          "sha256": "749aa08b792953aead7f6db0b3342e30312afc63bc98d64eb8f2833c49133ebd",
+          "asset_id": 815728132
+        },
+        {
+          "file": "sgcup-vendor-triton-3.5.1-dtk2604.tar.gz.part004",
+          "bytes": 16777216,
+          "sha256": "8d3686d565fe2070be9ed022d785ff47a8addeb28fd41746f30c85fcc76fd484",
+          "asset_id": 815728210
+        },
+        {
+          "file": "sgcup-vendor-triton-3.5.1-dtk2604.tar.gz.part005",
+          "bytes": 16777216,
+          "sha256": "13a0f545b7619e4fb48a0e2f8e17dbd6a7eb26c4a567aa4d6456f99c4f8e191b",
+          "asset_id": 815728287
+        },
+        {
+          "file": "sgcup-vendor-triton-3.5.1-dtk2604.tar.gz.part006",
+          "bytes": 16777216,
+          "sha256": "d8d8f16cb909dad683e81a653b7509e185a926bd18bc9e214df38aacf1eae9db",
+          "asset_id": 815728224
+        },
+        {
+          "file": "sgcup-vendor-triton-3.5.1-dtk2604.tar.gz.part007",
+          "bytes": 11076618,
+          "sha256": "08e3d05d6e03f23e11e31980b4d609029576862b45c3247df37785150a8e0843",
+          "asset_id": 815726339
+        }
+      ]
     },
     {
       "file": "sgcup-xmake-3.1.2-linux-x86_64.tar.gz",
       "bytes": 1687163,
       "sha256": "d46132b8a8aace371fa995c9dc95952bd3bc2ae7cd6343526b7332af225986f9",
-      "extract_to": "."
+      "extract_to": ".",
+      "asset_id": 815726337
+    },
+    {
+      "file": "sgcup-xmake-compat-readline7.tar.gz",
+      "bytes": 3065925,
+      "sha256": "5c4525d5f6b9f61dc74fdcc91a498df57f09b15ceadb6eeb75a9c114e29bb9b8",
+      "extract_to": ".",
+      "asset_id": 815726398
     }
   ],
   "base_environment": "Competition Linux x86_64, Python 3.11, vendor Torch 2.9.0+das.opt1.dtk2604, DTK, driver and GCC are provided by the competition platform. The exact tested xmake executable and scripts are included as an offline asset."

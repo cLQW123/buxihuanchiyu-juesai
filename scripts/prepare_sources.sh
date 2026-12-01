@@ -20,6 +20,27 @@ update_submodules() {
     git -C "$checkout" submodule sync -- "$@"
 }
 
+restore_bundled_submodules() (
+    local checkout=$1
+    shift
+    local scratch module commit source
+    scratch=$(mktemp -d)
+    trap 'rm -rf -- "$scratch"' EXIT
+    git -C "$checkout" submodule init -- "$@"
+    for module in "$@"; do
+        commit=$(git -C "$checkout" rev-parse "HEAD:$module")
+        source="$scratch/$module"
+        git init --quiet --bare --initial-branch=main "$source"
+        printf '%s\n' "$commit" > "$source/shallow"
+        git -C "$source" index-pack --stdin < "$sgcup_root/dependencies/source-objects/$commit.pack"
+        git -C "$source" update-ref refs/heads/main "$commit"
+        git -C "$source" fsck --connectivity-only
+        git -C "$checkout" -c protocol.file.allow=always -c "submodule.$module.url=$source" \
+            submodule update --init -- "$module"
+    done
+    git -C "$checkout" submodule sync -- "$@"
+)
+
 sgcup_source=${1:-}
 if [[ -n $sgcup_source && $sgcup_source != --from-published-refs ]] || (( $# > 1 )); then
     printf 'Usage: %s [--from-published-refs]\n' "$0" >&2
@@ -27,9 +48,13 @@ if [[ -n $sgcup_source && $sgcup_source != --from-published-refs ]] || (( $# > 1
 fi
 update_submodules "$sgcup_root" \
     Projects/InfiniCore Projects/InfiniLM Projects/ninetoothed Projects/ntops
-git -C "$sgcup_root/Projects/InfiniCore" submodule update --init --depth 1 -- third_party/spdlog
-git -C "$sgcup_root/Projects/InfiniLM" submodule update --init --depth 1 --jobs 2 -- \
-    third_party/spdlog third_party/json
+if [[ $sgcup_source = --from-published-refs ]]; then
+    restore_bundled_submodules "$sgcup_root/Projects/InfiniCore" third_party/spdlog
+    restore_bundled_submodules "$sgcup_root/Projects/InfiniLM" third_party/spdlog third_party/json
+else
+    update_submodules "$sgcup_root/Projects/InfiniCore" third_party/spdlog
+    update_submodules "$sgcup_root/Projects/InfiniLM" third_party/spdlog third_party/json
+fi
 "$sgcup_python" - "$sgcup_root" <<'PY'
 import json
 from pathlib import Path

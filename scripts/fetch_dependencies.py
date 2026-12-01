@@ -1,10 +1,13 @@
 """Prepare pinned offline dependency archives on a network-enabled machine."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
+from http.client import HTTPException
 import json
 from pathlib import Path
 import shutil
 import tarfile
+import time
 import urllib.request
 
 
@@ -26,6 +29,9 @@ def download_asset(item, manifest, temporary, transport):
             if route == 'direct':
                 url = ('https://github.com/' + manifest['repository'] + '/releases/download/'
                        + manifest['release_tag'] + '/' + item['file'])
+            elif 'asset_id' in item:
+                url = f"https://api.github.com/repos/{manifest['repository']}/releases/assets/{item['asset_id']}"
+                headers['X-GitHub-Api-Version'] = '2022-11-28'
             else:
                 endpoint = ('https://api.github.com/repos/' + manifest['repository']
                             + '/releases/tags/' + manifest['release_tag'])
@@ -47,35 +53,65 @@ def download_asset(item, manifest, temporary, transport):
             if temporary.stat().st_size != item['bytes'] or digest(temporary) != item['sha256']:
                 raise RuntimeError('Downloaded asset failed SHA256 verification')
             return
-        except (OSError, RuntimeError, ValueError, StopIteration) as error:
+        except (OSError, HTTPException, RuntimeError, ValueError, StopIteration) as error:
             failures.append(route + ': ' + str(error))
             temporary.unlink(missing_ok=True)
             print('DEPENDENCY_DOWNLOAD_ROUTE_FAILED', item['file'], route, str(error), flush=True)
     raise RuntimeError('All public dependency download routes failed: ' + '; '.join(failures))
 
 
-def prepare_xmake_compatibility(output, offline):
-    manifest = json.loads((ROOT / 'dependencies/xmake-compat.json').read_text())
-    directory = output / 'xmake-compat'
+def verify_asset(path, item):
+    if path.stat().st_size != item['bytes'] or digest(path) != item['sha256']:
+        raise RuntimeError('Dependency asset differs from the pinned manifest: ' + str(path))
+
+
+def fetch_asset(item, manifest, directory, transport):
+    path = directory / item['file']
+    if path.is_file():
+        verify_asset(path, item)
+        return path
+    temporary = path.with_name(path.name + '.partial')
+    for attempt in range(3):
+        try:
+            download_asset(item, manifest, temporary, transport)
+            temporary.replace(path)
+            return path
+        except RuntimeError:
+            if attempt == 2:
+                raise
+            time.sleep(attempt + 1)
+
+
+def prepare_archive(item, manifest, archives, offline, transport):
+    path = archives / item['file']
+    if path.is_file():
+        verify_asset(path, item)
+        return path
+    if offline:
+        raise RuntimeError('Missing offline asset: ' + str(path))
+    parts = item.get('parts')
+    if not parts:
+        return fetch_asset(item, manifest, archives, transport)
+
+    # Retain independently verified parts across an interrupted download.
+    directory = path.with_name(path.name + '.parts')
     directory.mkdir(exist_ok=True)
-    for name, expected in manifest['files'].items():
-        path = directory / name
-        if not path.is_file():
-            if offline:
-                raise RuntimeError('Missing offline xmake dependency: ' + str(path))
-            temporary = path.with_suffix(path.suffix + '.partial')
-            try:
-                request = urllib.request.Request(manifest['source'] + name, headers={
-                    'User-Agent': 'sgcup-offline-dependency-preparation'})
-                with urllib.request.urlopen(request, timeout=60) as response, temporary.open('wb') as stream:
-                    shutil.copyfileobj(response, stream)
-                if digest(temporary) != expected:
-                    raise RuntimeError('Downloaded xmake dependency failed SHA256: ' + name)
-                temporary.replace(path)
-            finally:
-                temporary.unlink(missing_ok=True)
-        if digest(path) != expected:
-            raise RuntimeError('Altered offline xmake dependency: ' + str(path))
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        files = list(pool.map(lambda part: fetch_asset(part, manifest, directory, transport), parts))
+    temporary = path.with_name(path.name + '.partial')
+    try:
+        with temporary.open('wb') as archive:
+            for part in files:
+                with part.open('rb') as stream:
+                    shutil.copyfileobj(stream, archive, length=4 * 1024 * 1024)
+        verify_asset(temporary, item)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    for part in files:
+        part.unlink()
+    directory.rmdir()
+    return path
 
 
 def main():
@@ -93,15 +129,7 @@ def main():
     manifest = json.loads((ROOT / 'dependencies/artifacts.json').read_text())
     receipt = []
     for item in manifest['artifacts']:
-        path = archives / item['file']
-        if not path.is_file():
-            if args.offline:
-                raise RuntimeError('Missing offline asset: ' + str(path))
-            temporary = path.with_name(path.name + '.partial')
-            download_asset(item, manifest, temporary, args.transport)
-            temporary.replace(path)
-        if path.stat().st_size != item['bytes'] or digest(path) != item['sha256']:
-            raise RuntimeError('Dependency asset differs from the pinned manifest: ' + str(path))
+        path = prepare_archive(item, manifest, archives, args.offline, args.transport)
         with tarfile.open(path) as package:
             for member in package:
                 name = Path(member.name)
@@ -118,7 +146,10 @@ def main():
     tool = json.loads((output / 'vendor-xmake/VENDOR_PROVENANCE.json').read_text())
     for name, item in tool['files'].items():
         assert digest(output / 'vendor-xmake' / name) == item['sha256'], name
-    prepare_xmake_compatibility(output, args.offline)
+    compatibility = json.loads((ROOT / 'dependencies/xmake-compat.json').read_text())
+    for name, expected in compatibility['files'].items():
+        if digest(output / 'xmake-compat' / name) != expected:
+            raise RuntimeError('Altered offline xmake dependency: ' + name)
     (output / 'dependency-receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
     print('OFFLINE_DEPENDENCIES_PREPARED', len(lock['wheels']), len(vendor['files']), flush=True)
 
