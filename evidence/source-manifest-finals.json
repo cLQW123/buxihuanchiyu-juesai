@@ -6221,7 +6221,7 @@
   "scripts/create_reference.py": "0abd11e8d9980ba409c0cf6cb13f43acf0030680b282c5a789ab6e6f48790373",
   "scripts/create_source_manifest.py": "a787c8fb8142489ec27487b78c490d83b987184d06d3e80ee98662455939c2a1",
   "scripts/env.sh": "b5983e191c4872d80b7201d306d3f6ce8ebe43603ac7696b533c5c9adfd30bf0",
-  "scripts/fetch_dependencies.py": "a3b69f76ca735c8b7dd798ee982227845f32ae78dbd298d199be23488c6e5e4e",
+  "scripts/fetch_dependencies.py": "8b85fd69fc2189cc655ac1821042743590f6649568a179f0323e1c5c0cf236d4",
   "scripts/package_offline.py": "ddf40ccab3df75444ea3d16bb0ed7f233135893226db515ab5f06188db5940d9",
   "scripts/prepare_compiler_dependency.py": "dc519a2af5e9da3a5d7a58ebe7953baf021e209b8ea8fa8726f7755d9f466d67",
   "scripts/prepare_finals_regression_cases.py": "3846a512daf05b0ec53f9ae3f983ede3f1a412b8df6a6905b15fce62593208e0",
@@ -6242,5 +6242,5 @@
   "scripts/validate_video_vae_encoder_cache.py": "e9657aa1f0793383ba53da1618568b7459e4d708badaa86a20d2625d8e8c59d8",
   "scripts/verify_media.py": "4e335eb1fa1ce990ffc96af6b3545466671e0374742ac17db091edaf6b894326",
   "scripts/write_checkout_provenance.py": "90be27670df43651f50fb73675e26cd0a1d5236445c18666f372590103948ffb",
-  "tests/test_input_materials.py": "74a6daee5c7ba7bfcf907fe8ea56cb6d459e728cafc8117d87f16a553e02fd20"
+  "tests/test_input_materials.py": "01173b5d01dd5662646ca3c3a23bcebf574434406a0051f7ec4fc9170efb4513"
 }

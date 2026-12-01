@@ -112,6 +112,7 @@ class InputMaterials(unittest.TestCase):
                 stream = io.BytesIO(data)
                 stream.status = 200
                 stream.headers = Message()
+                stream.geturl = lambda: None
                 return stream
 
             responses = [HTTPError('url', 403, 'denied', None, None),
@@ -138,6 +139,9 @@ class InputMaterials(unittest.TestCase):
             status = 200
             headers = Message()
 
+            def geturl(self):
+                return 'https://release-assets.githubusercontent.com/archive'
+
             def read1(self, count):
                 if self.tell():
                     raise TimeoutError('connection interrupted')
@@ -146,6 +150,7 @@ class InputMaterials(unittest.TestCase):
         resumed = io.BytesIO(payload[len(prefix):])
         resumed.status = 206
         resumed.headers = Message()
+        resumed.geturl = lambda: None
         resumed.headers['Content-Range'] = f'bytes {len(prefix)}-{len(payload)-1}/{len(payload)}'
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'partial'
@@ -153,6 +158,21 @@ class InputMaterials(unittest.TestCase):
                 fetch_dependencies.download_asset(item, manifest, path, 'auto')
             self.assertEqual(opener.call_args_list[1].args[0].get_header('Range'), f'bytes={len(prefix)}-')
             self.assertEqual(path.read_bytes(), payload)
+
+    def test_resuming_keeps_retry_budget_while_transfer_progresses(self):
+        payload = b'abcdefghi'
+        item = {'file': 'asset.tar', 'bytes': len(payload), 'sha256': hashlib.sha256(payload).hexdigest()}
+
+        def transfer(item, manifest, partial, transport, redirects):
+            with partial.open('ab') as stream:
+                stream.write(payload[stream.tell():stream.tell() + 1])
+            if partial.stat().st_size < item['bytes']:
+                raise RuntimeError('connection interrupted')
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(fetch_dependencies, 'download_asset', side_effect=transfer), patch('time.sleep'):
+                result = fetch_dependencies.fetch_asset(item, {}, Path(directory), 'auto')
+            self.assertEqual(result.read_bytes(), payload)
 
 
 if __name__ == '__main__':

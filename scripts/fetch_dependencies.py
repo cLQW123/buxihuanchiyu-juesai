@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import tarfile
 import time
+from urllib.error import HTTPError
 import urllib.request
 
 
@@ -19,15 +20,23 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def transfer_asset(url, headers, temporary, item):
+def transfer_asset(url, headers, temporary, item, redirects):
     expected = item['bytes']
     offset = temporary.stat().st_size if temporary.is_file() else 0
     if offset >= expected:
         offset = 0
     if offset:
         headers['Range'] = f'bytes={offset}-'
-    request = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(request, timeout=60) as response:
+    download_url = redirects.get(url, url)
+    request = urllib.request.Request(download_url, headers=headers)
+    try:
+        response = urllib.request.urlopen(request, timeout=60)
+    except HTTPError as error:
+        if download_url != url and error.code in (401, 403, 404, 410):
+            # Expired signed CDN URLs need a fresh public GitHub redirect.
+            redirects.pop(url, None)
+        raise
+    with response:
         if response.headers.get_content_type() == 'application/json':
             raise RuntimeError('GitHub returned metadata instead of an archive')
         if response.status == 206:
@@ -38,6 +47,9 @@ def transfer_asset(url, headers, temporary, item):
             offset = 0
         else:
             raise RuntimeError(f'Unexpected HTTP response: {response.status}')
+        final_url = response.geturl()
+        if final_url and final_url != url:
+            redirects[url] = final_url
         with temporary.open('ab' if offset else 'wb') as stream:
             while block := response.read1(1 << 16):
                 if stream.tell() + len(block) > expected:
@@ -51,7 +63,9 @@ def transfer_asset(url, headers, temporary, item):
         raise RuntimeError('Downloaded asset failed SHA256 verification')
 
 
-def download_asset(item, manifest, temporary, transport):
+def download_asset(item, manifest, temporary, transport, redirects=None):
+    if redirects is None:
+        redirects = {}
     routes = ('direct', 'api') if transport == 'auto' else (transport,)
     failures = []
     for route in routes:
@@ -80,7 +94,7 @@ def download_asset(item, manifest, temporary, transport):
                 headers['X-GitHub-Api-Version'] = '2022-11-28'
             offset = temporary.stat().st_size if temporary.is_file() else 0
             print('DOWNLOADING_OFFLINE_DEPENDENCY', item['file'], route, f'offset={offset}', flush=True)
-            transfer_asset(url, headers, temporary, item)
+            transfer_asset(url, headers, temporary, item, redirects)
             return
         except (OSError, HTTPException, RuntimeError, ValueError, StopIteration) as error:
             failures.append(route + ': ' + str(error))
@@ -99,15 +113,22 @@ def fetch_asset(item, manifest, directory, transport):
         verify_asset(path, item)
         return path
     temporary = path.with_name(path.name + '.partial')
-    for attempt in range(6):
+    redirects = {}
+    stalled_attempts = 0
+    for attempt in range(24):
+        offset = temporary.stat().st_size if temporary.is_file() else 0
         try:
-            download_asset(item, manifest, temporary, transport)
+            download_asset(item, manifest, temporary, transport, redirects)
             temporary.replace(path)
             return path
         except RuntimeError:
-            if attempt == 5:
+            if temporary.is_file() and temporary.stat().st_size > offset:
+                stalled_attempts = 0
+            else:
+                stalled_attempts += 1
+            if attempt == 23 or stalled_attempts == 6:
                 raise
-            time.sleep(attempt + 1)
+            time.sleep(max(1, stalled_attempts))
 
 
 def prepare_archive(item, manifest, archives, offline, transport):
