@@ -19,6 +19,38 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def transfer_asset(url, headers, temporary, item):
+    expected = item['bytes']
+    offset = temporary.stat().st_size if temporary.is_file() else 0
+    if offset >= expected:
+        offset = 0
+    if offset:
+        headers['Range'] = f'bytes={offset}-'
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, timeout=60) as response:
+        if response.headers.get_content_type() == 'application/json':
+            raise RuntimeError('GitHub returned metadata instead of an archive')
+        if response.status == 206:
+            expected_range = f'bytes {offset}-{expected - 1}/{expected}'
+            if response.headers.get('Content-Range') != expected_range:
+                raise RuntimeError('Download returned an unexpected Content-Range')
+        elif response.status == 200:
+            offset = 0
+        else:
+            raise RuntimeError(f'Unexpected HTTP response: {response.status}')
+        with temporary.open('ab' if offset else 'wb') as stream:
+            while block := response.read1(1 << 16):
+                if stream.tell() + len(block) > expected:
+                    temporary.unlink(missing_ok=True)
+                    raise RuntimeError('Downloaded asset exceeded its pinned size')
+                stream.write(block)
+    if temporary.stat().st_size != expected:
+        raise RuntimeError('Incomplete transfer; verified length will be checked after resuming')
+    if digest(temporary) != item['sha256']:
+        temporary.unlink()
+        raise RuntimeError('Downloaded asset failed SHA256 verification')
+
+
 def download_asset(item, manifest, temporary, transport):
     routes = ('direct', 'api') if transport == 'auto' else (transport,)
     failures = []
@@ -46,16 +78,12 @@ def download_asset(item, manifest, temporary, transport):
                     raise RuntimeError('Public release asset is missing or has an unexpected size')
                 url = asset['url']
                 headers['X-GitHub-Api-Version'] = '2022-11-28'
-            print('DOWNLOADING_OFFLINE_DEPENDENCY', item['file'], route, flush=True)
-            request = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(request, timeout=60) as response, temporary.open('wb') as stream:
-                shutil.copyfileobj(response, stream, length=4 * 1024 * 1024)
-            if temporary.stat().st_size != item['bytes'] or digest(temporary) != item['sha256']:
-                raise RuntimeError('Downloaded asset failed SHA256 verification')
+            offset = temporary.stat().st_size if temporary.is_file() else 0
+            print('DOWNLOADING_OFFLINE_DEPENDENCY', item['file'], route, f'offset={offset}', flush=True)
+            transfer_asset(url, headers, temporary, item)
             return
         except (OSError, HTTPException, RuntimeError, ValueError, StopIteration) as error:
             failures.append(route + ': ' + str(error))
-            temporary.unlink(missing_ok=True)
             print('DEPENDENCY_DOWNLOAD_ROUTE_FAILED', item['file'], route, str(error), flush=True)
     raise RuntimeError('All public dependency download routes failed: ' + '; '.join(failures))
 
@@ -71,13 +99,13 @@ def fetch_asset(item, manifest, directory, transport):
         verify_asset(path, item)
         return path
     temporary = path.with_name(path.name + '.partial')
-    for attempt in range(3):
+    for attempt in range(6):
         try:
             download_asset(item, manifest, temporary, transport)
             temporary.replace(path)
             return path
         except RuntimeError:
-            if attempt == 2:
+            if attempt == 5:
                 raise
             time.sleep(attempt + 1)
 

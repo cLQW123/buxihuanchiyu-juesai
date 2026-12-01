@@ -100,6 +100,7 @@ class InputMaterials(unittest.TestCase):
 
     def test_download_falls_back_after_direct_failure_and_checks_hash(self):
         import io
+        from email.message import Message
         from urllib.error import HTTPError
         payload = b'fixed public dependency'
         item = {'file': 'asset.tar', 'bytes': len(payload), 'sha256': hashlib.sha256(payload).hexdigest()}
@@ -107,14 +108,51 @@ class InputMaterials(unittest.TestCase):
         metadata = {'draft': False, 'assets': [{'name': item['file'], 'size': len(payload), 'url': 'https://api.github.com/assets/1'}]}
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)/'partial'
-            responses = [HTTPError('url', 403, 'denied', None, None), io.BytesIO(json.dumps(metadata).encode()), io.BytesIO(payload)]
+            def response(data):
+                stream = io.BytesIO(data)
+                stream.status = 200
+                stream.headers = Message()
+                return stream
+
+            responses = [HTTPError('url', 403, 'denied', None, None),
+                         response(json.dumps(metadata).encode()), response(payload)]
             with patch('urllib.request.urlopen', side_effect=responses):
                 fetch_dependencies.download_asset(item, manifest, path, 'auto')
             self.assertEqual(path.read_bytes(), payload)
-            with patch('urllib.request.urlopen', return_value=io.BytesIO(b'changed')):
+            with patch('urllib.request.urlopen', return_value=response(b'x' * len(payload))):
                 with self.assertRaises(RuntimeError):
                     fetch_dependencies.download_asset(item, manifest, path, 'direct')
             self.assertFalse(path.exists())
+
+    def test_download_resumes_bytes_after_connection_loss(self):
+        import io
+        from email.message import Message
+
+        payload = b'fixed public dependency'
+        prefix = payload[:8]
+        item = {'file': 'asset.tar', 'bytes': len(payload), 'sha256': hashlib.sha256(payload).hexdigest(),
+                'asset_id': 42}
+        manifest = {'repository': 'test/repo', 'release_tag': 'fixed'}
+
+        class InterruptedResponse(io.BytesIO):
+            status = 200
+            headers = Message()
+
+            def read1(self, count):
+                if self.tell():
+                    raise TimeoutError('connection interrupted')
+                return super().read1(count)
+
+        resumed = io.BytesIO(payload[len(prefix):])
+        resumed.status = 206
+        resumed.headers = Message()
+        resumed.headers['Content-Range'] = f'bytes {len(prefix)}-{len(payload)-1}/{len(payload)}'
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'partial'
+            with patch('urllib.request.urlopen', side_effect=[InterruptedResponse(prefix), resumed]) as opener:
+                fetch_dependencies.download_asset(item, manifest, path, 'auto')
+            self.assertEqual(opener.call_args_list[1].args[0].get_header('Range'), f'bytes={len(prefix)}-')
+            self.assertEqual(path.read_bytes(), payload)
 
 
 if __name__ == '__main__':
