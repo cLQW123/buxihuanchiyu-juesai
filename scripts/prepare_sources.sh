@@ -7,6 +7,7 @@ sgcup_python=${PYTHON:-python}
 update_submodules() {
     local checkout=$1
     shift
+    git -C "$checkout" submodule init -- "$@"
     local -a options=()
     if [[ ${sgcup_source:-} = --from-published-refs ]]; then
         options=(-c protocol.file.allow=always)

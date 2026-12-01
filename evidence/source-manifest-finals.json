@@ -6225,7 +6225,7 @@
   "scripts/package_offline.py": "ddf40ccab3df75444ea3d16bb0ed7f233135893226db515ab5f06188db5940d9",
   "scripts/prepare_compiler_dependency.py": "dc519a2af5e9da3a5d7a58ebe7953baf021e209b8ea8fa8726f7755d9f466d67",
   "scripts/prepare_finals_regression_cases.py": "3846a512daf05b0ec53f9ae3f983ede3f1a412b8df6a6905b15fce62593208e0",
-  "scripts/prepare_sources.sh": "7f46d978e05617669bf41a5934f0f4768f9f52581f170fdfc04f166fe43776b8",
+  "scripts/prepare_sources.sh": "29d759d769cf433e615af594aee631a797f5efdb4e77cc4625f22b9e0224f7d1",
   "scripts/profile_h3.py": "c1cd57eb89c190cd81b79400594eeeaf87a9b1d9445a3a71939d60c466edf78a",
   "scripts/run.py": "9ab9a6a1d2babf691d3d878fe009ce2d5e98768556695865a0c6b81ee0cb5511",
   "scripts/run.sh": "b20f896af81c8fb0dc337bd5c9acf7396c8c042c55c63e3118b208852c9ff7b2",
