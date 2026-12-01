@@ -32,7 +32,7 @@ restore_bundled_submodules() (
         source="$scratch/$module"
         git init --quiet --bare --initial-branch=main "$source"
         printf '%s\n' "$commit" > "$source/shallow"
-        git -C "$source" index-pack --stdin < "$sgcup_root/dependencies/source-objects/$commit.pack"
+        git -C "$source" index-pack --stdin < "$sgcup_root/inputs/source-objects/$commit.pack"
         git -C "$source" update-ref refs/heads/main "$commit"
         git -C "$source" fsck --connectivity-only
         git -C "$checkout" -c protocol.file.allow=always -c "submodule.$module.url=$source" \

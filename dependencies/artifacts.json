@@ -392,6 +392,38 @@
       "sha256": "5c4525d5f6b9f61dc74fdcc91a498df57f09b15ceadb6eeb75a9c114e29bb9b8",
       "extract_to": ".",
       "asset_id": 815726398
+    },
+    {
+      "file": "sgcup-pinned-source-objects.tar",
+      "bytes": 10547200,
+      "sha256": "b196f3563995ca07b46c6a7b5b85d56331b239ddefd66de84b85e25fed706e5f",
+      "extract_to": ".",
+      "parts": [
+        {
+          "file": "sgcup-pinned-source-objects.tar.part001",
+          "bytes": 3145728,
+          "sha256": "488dcd60210bd48db6a1224181ad6fb384cbfc1479b96690b96e5b5fdaff92b6",
+          "asset_id": 815804649
+        },
+        {
+          "file": "sgcup-pinned-source-objects.tar.part002",
+          "bytes": 3145728,
+          "sha256": "40fcf429caf66fa9c158539547deedb79806f270117a012ec5a22e94c31daca8",
+          "asset_id": 815804650
+        },
+        {
+          "file": "sgcup-pinned-source-objects.tar.part003",
+          "bytes": 3145728,
+          "sha256": "f20aec67d6cc193be3f9f07cbf6c0394a9d3bbbdc15a2e6b74402e4fdb138911",
+          "asset_id": 815804674
+        },
+        {
+          "file": "sgcup-pinned-source-objects.tar.part004",
+          "bytes": 1110016,
+          "sha256": "d634880ceec592d8a89cf03dee5a9afaa2342892573455b82737285a8107a7aa",
+          "asset_id": 815804652
+        }
+      ]
     }
   ],
   "base_environment": "Competition Linux x86_64, Python 3.11, vendor Torch 2.9.0+das.opt1.dtk2604, DTK, driver and GCC are provided by the competition platform. The exact tested xmake executable and scripts are included as an offline asset."

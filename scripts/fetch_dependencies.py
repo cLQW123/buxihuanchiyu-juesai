@@ -96,7 +96,7 @@ def prepare_archive(item, manifest, archives, offline, transport):
     # Retain independently verified parts across an interrupted download.
     directory = path.with_name(path.name + '.parts')
     directory.mkdir(exist_ok=True)
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=24) as pool:
         files = list(pool.map(lambda part: fetch_asset(part, manifest, directory, transport), parts))
     temporary = path.with_name(path.name + '.partial')
     try:

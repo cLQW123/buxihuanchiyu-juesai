@@ -33,7 +33,7 @@
     "deps-ntops": "82cba6cf2200919b5d12c86adbea60cbfb516040"
   },
   "source_manifest": "evidence/source-manifest-finals.json",
-  "source_manifest_sha256": "bd24525c4b2ed8f946b11d25563e5ccbc3bb04980914c8b97e64e5c8dfc595a8",
-  "source_manifest_file_count": 6247,
+  "source_manifest_sha256": "09c2f923dcfe29661bc96848d353e2988a62c530857ded9a02b0e42686d22eb9",
+  "source_manifest_file_count": 6244,
   "source_manifest_scope": "tracked implementation, dependency locks and documentation; source-lock and evidence excluded to avoid recursive hashes"
 }
